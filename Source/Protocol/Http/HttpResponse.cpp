@@ -128,7 +128,7 @@ namespace Flux
     auto HttpResponse::Body(std::string body) -> HttpResponse&
     {
         Detail::HttpResponse::body() = std::move(body);
-
+        Detail::HttpResponse::prepare_payload();
         return *this;
     }
 
