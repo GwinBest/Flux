@@ -19,6 +19,7 @@
 
 #include "Networking/Connection.hpp"
 #include "Networking/ConnectionManager.hpp"
+#include "Networking/SendQueueLimit.hpp"
 #include "Support/AfterExecutionExecutor.hpp"
 #include "Support/Async.hpp"
 
@@ -40,6 +41,19 @@ namespace Flux::Test
                     << "Expected " << MakeErrorCode(expected).message() << ", got "
                     << result.error().message();
             return testing::AssertionSuccess();
+        }
+
+        TEST(SendQueueLimitTest, HandlesSizeTBoundaries)
+        {
+            constexpr auto maxSize = std::numeric_limits<std::size_t>::max();
+
+            EXPECT_FALSE(Detail::WouldExceedSendQueueLimit(0, 0, 0));
+            EXPECT_FALSE(Detail::WouldExceedSendQueueLimit(9, 1, 10));
+            EXPECT_TRUE(Detail::WouldExceedSendQueueLimit(9, 2, 10));
+            EXPECT_TRUE(Detail::WouldExceedSendQueueLimit(0, 11, 10));
+            EXPECT_FALSE(Detail::WouldExceedSendQueueLimit(maxSize - 1, 1, maxSize));
+            EXPECT_TRUE(Detail::WouldExceedSendQueueLimit(maxSize, 1, maxSize));
+            EXPECT_TRUE(Detail::WouldExceedSendQueueLimit(maxSize - 1, 2, maxSize));
         }
 
         class ConnectionSendQueueTest : public testing::Test

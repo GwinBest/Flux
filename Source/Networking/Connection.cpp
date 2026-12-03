@@ -7,6 +7,7 @@
 #include <span>
 #include <system_error>
 
+#include "Networking/SendQueueLimit.hpp"
 #include "Utils/Async.hpp"
 #include "Utils/Log.hpp"
 
@@ -104,10 +105,11 @@ namespace Flux
             return {};
 
         if (const auto maxSendQueue = GetMaxSendQueue();
-            _pendingSendBytes + data.size() > maxSendQueue)
+            Detail::WouldExceedSendQueueLimit(_pendingSendBytes, data.size(), maxSendQueue))
         {
-            ErrorLog("Send queue limit exceeded: {} bytes, limit: {}",
-                     _pendingSendBytes + data.size(),
+            ErrorLog("Send queue limit exceeded: pending: {} bytes, incoming: {} bytes, limit: {}",
+                     _pendingSendBytes,
+                     data.size(),
                      maxSendQueue);
 
             return std::unexpected(MakeErrorCode(Error::SendQueueFull));
