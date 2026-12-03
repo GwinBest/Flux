@@ -21,6 +21,18 @@ namespace Flux
         _sendCallback = sendCallback;
     }
 
+    auto IProtocolSession::SetCloseAfterSendCallback(
+        const CloseAfterSendCallback& closeCallback) noexcept -> void
+    {
+        _closeAfterSendCallback = closeCallback;
+    }
+
+    auto IProtocolSession::CloseAfterSend() const noexcept -> void
+    {
+        if (_closeAfterSendCallback)
+            _closeAfterSendCallback();
+    }
+
     auto IProtocolSession::BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool
     {
         if (bytes.empty())

@@ -74,12 +74,11 @@ namespace Flux
 
             _leftoverBuffer.consume(bytesConsumed);
 
+            const auto rawRequest = requestParser.release();
+            const HttpRequest httpRequest(rawRequest);
             HttpResponse response;
 
-            const auto rawRequest = requestParser.release();
-
-            if (const HttpRequest httpRequest(rawRequest);
-                !_httpRouter->MatchRoute(httpRequest, response))
+            if (!_httpRouter->MatchRoute(httpRequest, response))
             {
                 response.NotFound().Text("404 Not Found");
 
@@ -88,11 +87,24 @@ namespace Flux
                         httpRequest.Path());
             }
 
-            auto serializedData = SerializeResponse(response);
+            response.Version(httpRequest.Version()).KeepAlive(httpRequest.KeepAlive());
+            if (httpRequest.Method() == HttpMethod::Head)
+            {
+                const auto payloadSize = response.PayloadSize();
+                response.ClearBody().ContentLength(payloadSize);
+            }
+
+            auto serializedData = SerializeResponse(response.Raw());
             if (const auto sendResult = SendToClient(std::move(serializedData)); !sendResult)
             {
                 ErrorLog("Failed to send HTTP response: {}", sendResult.error().message());
                 return false;
+            }
+
+            if (!httpRequest.KeepAlive())
+            {
+                CloseAfterSend();
+                break;
             }
         }
 

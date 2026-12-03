@@ -154,6 +154,10 @@ namespace Flux
                         return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
                     return locked->QueueSend(std::move(data));
                 });
+            _protocol->SetCloseAfterSendCallback([self = weak_from_this()] -> void {
+                if (const auto locked = self.lock())
+                    locked->_closeAfterSend = true;
+            });
         }
 
         _status = Status::Started;
@@ -179,6 +183,9 @@ namespace Flux
         if (_status == Status::Closed)
             return {};
 
+        ErrorCode remoteEndpointError;
+        const auto remoteEndpoint = _socket.remote_endpoint(remoteEndpointError);
+
         ErrorCode error;
         error = _socket.close(error);
 
@@ -197,6 +204,18 @@ namespace Flux
         {
             ErrorLog("Failed to close connection: {}", error.message());
             return std::unexpected(error);
+        }
+
+        if (remoteEndpointError)
+        {
+            InfoLog("Connection closed; remote endpoint unavailable: {}",
+                    remoteEndpointError.message());
+        }
+        else
+        {
+            InfoLog("Connection closed: remote={}:{}",
+                    remoteEndpoint.address().to_string(),
+                    remoteEndpoint.port());
         }
 
         return {};
@@ -229,6 +248,9 @@ namespace Flux
         }
 
         if (!ProcessRead(length))
+            return;
+
+        if (_closeAfterSend)
             return;
 
         RestartIdleTimer();
@@ -318,6 +340,14 @@ namespace Flux
             _pendingSendBytes -= data->size();
             _sendQueue.pop_back();
             _writeOffset = 0;
+        }
+
+        if (_sendQueue.empty() && _closeAfterSend)
+        {
+            if (const auto result = Close(); !result)
+                ErrorLog("Failed to close connection after sending response: {}",
+                         result.error().message());
+            return;
         }
 
         if (const auto result = DoWrite(); !result)

@@ -8,6 +8,8 @@
 #include <boost/asio/strand.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
 #include <chrono>
 #include <cstddef>
 #include <limits>
@@ -15,10 +17,12 @@
 #include <numeric>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Networking/ConnectionManager.hpp"
 #include "Protocol/Http/HttpProtocolSession.hpp"
+#include "Protocol/Http/HttpResponse.hpp"
 #include "Protocol/Http/HttpRouter.hpp"
 #include "Support/Async.hpp"
 #include "Support/Http.hpp"
@@ -29,6 +33,7 @@ namespace Flux::Test
     {
         using Tcp = boost::asio::ip::tcp;
         using namespace std::chrono_literals;
+        namespace Http = boost::beast::http;
         constexpr std::size_t PayloadPatternPeriod = 251;
 
         class ConnectionTest : public testing::Test
@@ -68,7 +73,154 @@ namespace Flux::Test
                 ASSERT_TRUE(AwaitFuture(_context, _connection->AsyncStart()).has_value());
             }
         };
+
+        class HttpConnectionTest : public testing::Test
+        {
+        protected:
+            boost::asio::io_context _context;
+            boost::asio::strand<boost::asio::io_context::executor_type>
+                _strand = boost::asio::make_strand(_context);
+            std::shared_ptr<HttpRouter> _router = std::make_shared<HttpRouter>();
+            ConnectionManager _manager {1,
+                                        ConnectionOptions(),
+                                        [router = _router] -> std::unique_ptr<IProtocolSession> {
+                                            return std::make_unique<HttpProtocolSession>(router);
+                                        }};
+            Tcp::socket _peer {_context};
+            boost::beast::flat_buffer _readBuffer;
+            ConnectionManager::ConnectionPtr _connection;
+
+            auto SetUp() -> void override
+            {
+                const HttpHandler handler = [](const HttpRequest&, HttpResponse& response) -> void {
+                    response.Ok().Body("response body");
+                };
+                for (const auto path : {"/first", "/second", "/body"})
+                    (void)_router->AddRoute({.Method = HttpMethod::Get, .Path = path}, handler);
+                (void)_router->AddRoute({.Method = HttpMethod::Head, .Path = "/head"}, handler);
+
+                Tcp::acceptor listener(_context, {boost::asio::ip::address_v4::loopback(), 0});
+                _peer.connect(listener.local_endpoint());
+                Tcp::socket socket(_strand);
+                listener.accept(socket);
+                auto result = _manager.CreateConnection(std::move(socket));
+                ASSERT_TRUE(result.has_value());
+                _connection = std::move(*result);
+                ASSERT_TRUE(AwaitFuture(_context, _connection->AsyncStart()).has_value());
+            }
+
+            auto TearDown() -> void override
+            {
+                if (_connection)
+                {
+                    EXPECT_TRUE(AwaitFuture(_context, _connection->AsyncClose()).has_value());
+                }
+            }
+
+            auto SendRequest(const std::string_view request) -> void
+            {
+                auto write = boost::asio::async_write(_peer,
+                                                      boost::asio::buffer(request),
+                                                      boost::asio::use_future);
+                EXPECT_EQ(AwaitFuture(_context, std::move(write)), request.size());
+            }
+
+            auto ReadResponse(const bool head = false) -> Http::response<Http::string_body>
+            {
+                Http::response_parser<Http::string_body> parser;
+                parser.skip(head);
+                auto read = Http::async_read(_peer, _readBuffer, parser, boost::asio::use_future);
+                (void)AwaitFuture(_context, std::move(read));
+                return parser.release();
+            }
+
+            auto PeerClosed() -> bool
+            {
+                std::array<std::byte, 1> data {};
+                auto read = _peer.async_read_some(boost::asio::buffer(data),
+                                                  boost::asio::use_future);
+                try
+                {
+                    return AwaitFuture(_context, std::move(read)) == 0;
+                }
+                catch (const boost::system::system_error& error)
+                {
+                    return error.code() == boost::asio::error::eof;
+                }
+                catch (const std::runtime_error&)
+                {
+                    return false;
+                }
+            }
+        };
     }   // namespace
+
+    TEST_F(HttpConnectionTest, Http10ResponseUsesRequestVersionAndClosesByDefault)
+    {
+        SendRequest("GET /first HTTP/1.0\r\n\r\n");
+
+        const auto response = ReadResponse();
+        EXPECT_EQ(response.version(), 10U);
+        EXPECT_FALSE(response.keep_alive());
+        EXPECT_EQ(response.body(), "response body");
+        EXPECT_TRUE(PeerClosed());
+    }
+
+    TEST_F(HttpConnectionTest, Http11KeepAliveSupportsAnotherRequest)
+    {
+        SendRequest("GET /first HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        const auto firstResponse = ReadResponse();
+        ASSERT_EQ(firstResponse.version(), 11U);
+        ASSERT_TRUE(firstResponse.keep_alive());
+        EXPECT_EQ(firstResponse.body(), "response body");
+
+        SendRequest("GET /second HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        const auto secondResponse = ReadResponse();
+        EXPECT_EQ(secondResponse.version(), 11U);
+        EXPECT_TRUE(secondResponse.keep_alive());
+        EXPECT_EQ(secondResponse.body(), "response body");
+    }
+
+    TEST_F(HttpConnectionTest, Http10KeepAliveSupportsAnotherRequest)
+    {
+        SendRequest("GET /first HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
+        const auto firstResponse = ReadResponse();
+        ASSERT_EQ(firstResponse.version(), 10U);
+        ASSERT_TRUE(firstResponse.keep_alive());
+        EXPECT_EQ(firstResponse.body(), "response body");
+
+        SendRequest("GET /second HTTP/1.0\r\nConnection: keep-alive\r\n\r\n");
+        const auto secondResponse = ReadResponse();
+        EXPECT_EQ(secondResponse.version(), 10U);
+        EXPECT_TRUE(secondResponse.keep_alive());
+        EXPECT_EQ(secondResponse.body(), "response body");
+    }
+
+    TEST_F(HttpConnectionTest, ExplicitConnectionCloseClosesAfterResponse)
+    {
+        SendRequest("GET /first HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+                    "GET /second HTTP/1.1\r\nHost: example.com\r\n\r\n");
+
+        const auto response = ReadResponse();
+        EXPECT_EQ(response.version(), 11U);
+        EXPECT_FALSE(response.keep_alive());
+        EXPECT_EQ(response.body(), "response body");
+        EXPECT_TRUE(PeerClosed());
+    }
+
+    TEST_F(HttpConnectionTest, HeadResponseOmitsBodyAndKeepsConnectionUsable)
+    {
+        SendRequest("HEAD /head HTTP/1.1\r\nHost: example.com\r\n\r\n");
+
+        const auto headResponse = ReadResponse(true);
+        ASSERT_EQ(headResponse.version(), 11U);
+        EXPECT_EQ(headResponse[Http::field::content_length], "13");
+        EXPECT_TRUE(headResponse.body().empty());
+
+        SendRequest("GET /body HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        const auto getResponse = ReadResponse();
+        EXPECT_EQ(getResponse.body(), "response body");
+    }
 
     TEST_F(ConnectionTest, RejectsSendBeforeStartIncludingEmptyPayload)
     {

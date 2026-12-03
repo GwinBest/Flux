@@ -13,6 +13,7 @@ namespace Flux
     {
     public:
         using SendCallback = std::function<Result(std::vector<std::byte>&&)>;
+        using CloseAfterSendCallback = std::function<void()>;
 
     public:
         IProtocolSession() = default;
@@ -29,16 +30,20 @@ namespace Flux
         [[nodiscard]] auto GetMaxRequestSize() const noexcept -> std::size_t;
 
         auto SetSendCallback(const SendCallback& sendCallback) noexcept -> void;
+        auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) noexcept
+            -> void;
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
 
         auto SendToClient(std::vector<std::byte>&& data) const noexcept -> Result;
+        auto CloseAfterSend() const noexcept -> void;
 
     protected:
         boost::beast::flat_buffer _leftoverBuffer;
 
         SendCallback _sendCallback;
+        CloseAfterSendCallback _closeAfterSendCallback;
     };
 
     using SessionFactory = std::function<std::unique_ptr<IProtocolSession>()>;

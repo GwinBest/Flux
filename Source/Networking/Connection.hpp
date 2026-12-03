@@ -95,6 +95,7 @@ namespace Flux
         std::atomic<std::size_t> _maxSendQueue;
         std::deque<std::shared_ptr<std::vector<std::byte>>> _sendQueue;
         std::size_t _writeOffset = 0;
+        bool _closeAfterSend = false;
 
         std::function<void(const std::shared_ptr<Connection>&)> _onClose;
 
