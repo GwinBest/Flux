@@ -44,6 +44,7 @@ namespace Flux
             NotInitialized,
             Started,
             Running,
+            Stopping,
             Stopped,
         };
 

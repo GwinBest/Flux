@@ -99,7 +99,7 @@ namespace Flux
 
     auto IoContextPool::Stop() -> Result
     {
-        const std::scoped_lock lock(_mutex);
+        std::unique_lock lock(_mutex);
 
         if (_status != Status::Running)
         {
@@ -117,7 +117,9 @@ namespace Flux
 
         InfoLog("Stopping io_context pool with workers={}", _threads.size());
 
+        _status = Status::Stopping;
         _workGuard.reset();
+        lock.unlock();
 
         for (auto& thread : _threads)
         {
@@ -125,6 +127,7 @@ namespace Flux
                 thread.join();
         }
 
+        lock.lock();
         _status = Status::Stopped;
 
         InfoLog("io_context pool stopped");
