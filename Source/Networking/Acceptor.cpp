@@ -2,6 +2,7 @@
 
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/error.hpp>
+#include <exception>
 
 #include "Networking/KeepAlive.hpp"
 #include "Utils/Async.hpp"
@@ -234,12 +235,23 @@ namespace Flux
                         remoteEndpoint.port());
             }
 
-            if (const auto connectionResult = _connectionManager.CreateAndStartConnection(
-                    std::move(acceptedSocket));
-                !connectionResult)
+            try
             {
-                ErrorLog("Failed to start accepted client connection: {}",
-                         connectionResult.error().message());
+                if (const auto connectionResult = _connectionManager.CreateAndStartConnection(
+                        std::move(acceptedSocket));
+                    !connectionResult)
+                {
+                    ErrorLog("Failed to start accepted client connection: {}",
+                             connectionResult.error().message());
+                }
+            }
+            catch (const std::exception& exception)
+            {
+                ErrorLog("Failed to process accepted client connection: {}", exception.what());
+            }
+            catch (...)
+            {
+                ErrorLog("Failed to process accepted client connection: unknown exception");
             }
         }
         else if (errorCode == boost::asio::error::operation_aborted)

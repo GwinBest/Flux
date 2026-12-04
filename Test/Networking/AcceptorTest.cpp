@@ -417,6 +417,39 @@ namespace Flux::Test
         EXPECT_TRUE(context.stopped());
     }
 
+    TEST(AcceptorAsyncTest, ContinuesAcceptingWhenSessionFactoryThrows)
+    {
+        boost::asio::io_context context;
+        const auto endpoint = ReserveLoopbackEndpoint();
+        std::size_t factoryCalls = 0;
+        const SessionFactory sessionFactory = [&factoryCalls] -> std::unique_ptr<IProtocolSession> {
+            if (++factoryCalls == 1)
+                throw std::runtime_error("Session factory failed");
+            return nullptr;
+        };
+        const auto result = Acceptor::CreateAcceptor(boost::asio::make_strand(context),
+                                                     endpoint,
+                                                     std::nullopt,
+                                                     ConnectionOptions {},
+                                                     sessionFactory);
+        ASSERT_TRUE(result.has_value());
+        ASSERT_TRUE(AwaitFuture(context, Start(*result)).has_value());
+
+        Tcp::socket firstClient(context);
+        firstClient.connect(endpoint);
+        bool firstClientAccepted = false;
+        EXPECT_NO_THROW(
+            firstClientAccepted = PumpUntil(context, [&] -> bool { return factoryCalls >= 1; }));
+        ASSERT_TRUE(firstClientAccepted);
+
+        Tcp::socket laterClient(context);
+        laterClient.connect(endpoint);
+        EXPECT_TRUE(PumpUntil(context, [&] -> bool { return factoryCalls >= 2; }));
+        EXPECT_EQ(factoryCalls, 2U);
+
+        EXPECT_TRUE(AwaitFuture(context, Stop(*result)).has_value());
+    }
+
     TEST(AcceptorAsyncTest, DestroyedAcceptorAllowsActiveClientToFinishSafely)
     {
         boost::asio::io_context context;
