@@ -336,8 +336,13 @@ namespace Flux::Test
     {
         HttpResponse response;
         response.Body(std::string("content"));
+        ASSERT_EQ(response.ContentLength(), 7U);
+
         response.ClearBody();
+
         EXPECT_EQ(response.Body(), "");
+        EXPECT_TRUE(response.HasContentLength());
+        EXPECT_EQ(response.ContentLength(), 0U);
     }
 
     // === Set() ===

@@ -147,6 +147,7 @@ namespace Flux
     auto HttpResponse::ClearBody() -> HttpResponse&
     {
         Detail::HttpResponse::body().clear();
+        Detail::HttpResponse::prepare_payload();
         return *this;
     }
 
