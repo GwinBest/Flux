@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <span>
@@ -248,6 +249,49 @@ namespace Flux::Test
         EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
         EXPECT_TRUE(handlerCalled);
         EXPECT_FALSE(receivedData.empty());
+    }
+
+    TEST(HttpSessionTest, RouteHandlerExceptionsReturnInternalServerErrorAndContinue)
+    {
+        const auto router = std::make_shared<HttpRouter>();
+        (void)router->AddRoute({.Method = HttpMethod::Get, .Path = "/throws"},
+                               [](const HttpRequest&, HttpResponse& response) -> void {
+                                   response.Ok().Text("partial response");
+                                   throw std::exception {};
+                               });
+        (void)router->AddRoute({.Method = HttpMethod::Get, .Path = "/throws-unknown"},
+                               [](const HttpRequest&, HttpResponse& response) -> void {
+                                   response.Ok().Text("partial response");
+                                   throw 42;
+                               });
+        (void)router->AddRoute(
+            {.Method = HttpMethod::Get, .Path = "/ok"},
+            [](const HttpRequest&, HttpResponse& response) -> void { response.Ok().Text("OK"); });
+
+        HttpProtocolSession session(router);
+        std::vector<std::string> responses;
+        session.SetSendCallback([&responses](std::vector<std::byte>&& data) -> Result {
+            responses.emplace_back(reinterpret_cast<const char*>(data.data()), data.size());
+            return Result {};
+        });
+        session.SetMaxRequestSize(DefaultRequestSize);
+
+        constexpr std::string_view
+            requests = "GET /throws HTTP/1.1\r\nHost: example.com\r\n\r\n"
+                       "GET /throws-unknown HTTP/1.1\r\nHost: example.com\r\n\r\n"
+                       "GET /ok HTTP/1.1\r\nHost: example.com\r\n\r\n";
+
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(requests.data(), requests.size()))));
+
+        ASSERT_EQ(responses.size(), 3U);
+        for (const auto& response : std::span(responses).first(2))
+        {
+            EXPECT_NE(response.find("HTTP/1.1 500 Internal Server Error"), std::string::npos);
+            EXPECT_NE(response.find("500 Internal Server Error"), std::string::npos);
+            EXPECT_EQ(response.find("partial response"), std::string::npos);
+        }
+        EXPECT_NE(responses.back().find("HTTP/1.1 200 OK"), std::string::npos);
+        EXPECT_NE(responses.back().find("OK"), std::string::npos);
     }
 
     TEST(HttpSessionTest, SendCallbackReturnsError)

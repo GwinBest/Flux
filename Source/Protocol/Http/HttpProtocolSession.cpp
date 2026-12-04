@@ -2,6 +2,7 @@
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
+#include <exception>
 
 #include "Protocol/Http/HttpRequest.hpp"
 #include "Protocol/Http/HttpResponse.hpp"
@@ -78,7 +79,29 @@ namespace Flux
             const HttpRequest httpRequest(rawRequest);
             HttpResponse response;
 
-            if (!_httpRouter->MatchRoute(httpRequest, response))
+            bool routeMatched = false;
+            bool routeFailed = false;
+            try
+            {
+                routeMatched = _httpRouter->MatchRoute(httpRequest, response);
+            }
+            catch (const std::exception& exception)
+            {
+                ErrorLog("HTTP route handler threw an exception: {}", exception.what());
+                routeFailed = true;
+            }
+            catch (...)
+            {
+                ErrorLog("HTTP route handler threw a non-standard exception");
+                routeFailed = true;
+            }
+
+            if (routeFailed)
+            {
+                response = HttpResponse {};
+                response.InternalServerError().Text("500 Internal Server Error");
+            }
+            else if (!routeMatched)
             {
                 response.NotFound().Text("404 Not Found");
 
