@@ -83,7 +83,7 @@ namespace Flux
             bool routeFailed = false;
             try
             {
-                routeMatched = _httpRouter->MatchRoute(httpRequest, response);
+                routeMatched = _httpRouter && _httpRouter->MatchRoute(httpRequest, response);
             }
             catch (const std::exception& exception)
             {

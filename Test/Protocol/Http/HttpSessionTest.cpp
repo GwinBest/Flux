@@ -30,6 +30,21 @@ namespace Flux::Test
         }
     }   // namespace
 
+    TEST(HttpSessionTest, NullRouterReturnsNotFoundForValidRequest)
+    {
+        const std::shared_ptr<HttpRouter> nullRouter;
+        HttpProtocolSession session(nullRouter);
+        std::string response;
+        session.SetSendCallback([&response](std::vector<std::byte>&& data) -> Result {
+            response.assign(reinterpret_cast<const char*>(data.data()), data.size());
+            return Result {};
+        });
+        constexpr std::string_view request = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_NE(response.find("HTTP/1.1 404 Not Found"), std::string::npos);
+    }
+
     TEST(HttpSessionTest, RequestLimitAccessorsPreserveZeroOneMinAndMaximumValues)
     {
         HttpProtocolSession session(MakeDefaultRouter());
