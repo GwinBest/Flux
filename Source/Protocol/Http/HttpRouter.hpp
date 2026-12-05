@@ -6,6 +6,7 @@
 #include <shared_mutex>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Protocol/Http/HttpMethod.hpp"
 
@@ -47,6 +48,9 @@ namespace Flux
 
         [[nodiscard]] auto MatchRoute(const HttpRequest& request, HttpResponse& response) const
             -> bool;
+        [[nodiscard]] auto MatchRoute(const HttpRequest& request,
+                                      HttpResponse& response,
+                                      std::vector<HttpMethod>& allowedMethods) const -> bool;
 
     private:
         mutable std::shared_mutex _mutex;

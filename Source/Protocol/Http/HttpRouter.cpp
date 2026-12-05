@@ -1,5 +1,6 @@
 #include "HttpRouter.hpp"
 
+#include <algorithm>
 #include <boost/beast/http/verb.hpp>
 #include <utility>
 
@@ -29,18 +30,48 @@ namespace Flux
 
     auto HttpRouter::MatchRoute(const HttpRequest& request, HttpResponse& response) const -> bool
     {
+        std::vector<HttpMethod> allowedMethods;
+        return MatchRoute(request, response, allowedMethods);
+    }
+
+    auto HttpRouter::MatchRoute(const HttpRequest& request,
+                                HttpResponse& response,
+                                std::vector<HttpMethod>& allowedMethods) const -> bool
+    {
         const HttpRouteKey key {
             .Method = request.Method(),
             .Path = std::string(request.Path()),
         };
 
         HttpHandler handler;
+        bool routeMatched = false;
         {
             const std::shared_lock lock(_mutex);
             const auto it = _route.find(key);   // NOLINT(*-identifier-length)
             if (it == _route.end())
-                return false;
-            handler = it->second;
+            {
+                allowedMethods.clear();
+                for (const auto& [routeKey, routeHandler] : _route)
+                {
+                    static_cast<void>(routeHandler);
+                    if (routeKey.Path == key.Path && routeKey.Method != HttpMethod::Unknown)
+                        allowedMethods.push_back(routeKey.Method);
+                }
+            }
+            else
+            {
+                allowedMethods.clear();
+                routeMatched = true;
+                handler = it->second;
+            }
+        }
+
+        if (!routeMatched)
+        {
+            std::ranges::sort(allowedMethods, [](const HttpMethod lhs, const HttpMethod rhs) {
+                return ToString(lhs) < ToString(rhs);
+            });
+            return false;
         }
 
         handler(request, response);

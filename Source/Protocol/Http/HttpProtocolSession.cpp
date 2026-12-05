@@ -3,6 +3,8 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <exception>
+#include <string>
+#include <vector>
 
 #include "Protocol/Http/HttpRequest.hpp"
 #include "Protocol/Http/HttpResponse.hpp"
@@ -81,9 +83,11 @@ namespace Flux
 
             bool routeMatched = false;
             bool routeFailed = false;
+            std::vector<HttpMethod> allowedMethods;
             try
             {
-                routeMatched = _httpRouter && _httpRouter->MatchRoute(httpRequest, response);
+                routeMatched = _httpRouter
+                            && _httpRouter->MatchRoute(httpRequest, response, allowedMethods);
             }
             catch (const std::exception& exception)
             {
@@ -103,11 +107,31 @@ namespace Flux
             }
             else if (!routeMatched)
             {
-                response.NotFound().Text("404 Not Found");
+                if (allowedMethods.empty())
+                {
+                    response.NotFound().Text("404 Not Found");
 
-                WarnLog("Endpoint not found (404): method={}, path={}",
-                        ToString(httpRequest.Method()),
-                        httpRequest.Path());
+                    WarnLog("Endpoint not found (404): method={}, path={}",
+                            ToString(httpRequest.Method()),
+                            httpRequest.Path());
+                }
+                else
+                {
+                    response.MethodNotAllowed().Text("405 Method Not Allowed");
+                    std::string allowHeader;
+                    for (const auto method : allowedMethods)
+                    {
+                        if (!allowHeader.empty())
+                            allowHeader += ", ";
+                        allowHeader += ToString(method);
+                    }
+                    response.Set(HttpField::Allow, allowHeader);
+
+                    WarnLog("Method not allowed (405): method={}, path={}, allowed={}",
+                            ToString(httpRequest.Method()),
+                            httpRequest.Path(),
+                            allowHeader);
+                }
             }
 
             response.Version(httpRequest.Version()).KeepAlive(httpRequest.KeepAlive());

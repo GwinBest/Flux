@@ -45,6 +45,48 @@ namespace Flux::Test
         EXPECT_NE(response.find("HTTP/1.1 404 Not Found"), std::string::npos);
     }
 
+    TEST(HttpSessionTest, UnsupportedMethodForRegisteredPathReturnsMethodNotAllowed)
+    {
+        const auto router = MakeDefaultRouter();
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Get, .Path = "/test"},
+            [](const HttpRequest&, HttpResponse& response) -> void { response.Ok(); }));
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Delete, .Path = "/test"},
+            [](const HttpRequest&, HttpResponse& response) -> void { response.Ok(); }));
+
+        HttpProtocolSession session(router);
+        std::string response;
+        session.SetSendCallback([&response](std::vector<std::byte>&& data) -> Result {
+            response.assign(reinterpret_cast<const char*>(data.data()), data.size());
+            return Result {};
+        });
+        constexpr std::string_view request = "POST /test HTTP/1.1\r\nHost: example.com\r\n\r\n";
+
+        ASSERT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_NE(response.find("HTTP/1.1 405 Method Not Allowed"), std::string::npos);
+        EXPECT_NE(response.find("Allow: DELETE, GET\r\n"), std::string::npos);
+    }
+
+    TEST(HttpSessionTest, UnknownPathWithRegisteredRoutesReturnsNotFound)
+    {
+        const auto router = MakeDefaultRouter();
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Get, .Path = "/known"},
+            [](const HttpRequest&, HttpResponse& response) -> void { response.Ok(); }));
+
+        HttpProtocolSession session(router);
+        std::string response;
+        session.SetSendCallback([&response](std::vector<std::byte>&& data) -> Result {
+            response.assign(reinterpret_cast<const char*>(data.data()), data.size());
+            return Result {};
+        });
+        constexpr std::string_view request = "GET /unknown HTTP/1.1\r\nHost: example.com\r\n\r\n";
+
+        ASSERT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_NE(response.find("HTTP/1.1 404 Not Found"), std::string::npos);
+    }
+
     TEST(HttpSessionTest, RequestLimitAccessorsPreserveZeroOneMinAndMaximumValues)
     {
         HttpProtocolSession session(MakeDefaultRouter());
