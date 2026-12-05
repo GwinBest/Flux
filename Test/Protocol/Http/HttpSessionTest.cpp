@@ -28,6 +28,14 @@ namespace Flux::Test
         {
             return std::make_shared<HttpRouter>();
         }
+
+        auto CaptureResponse(HttpProtocolSession& session, std::string& response) -> void
+        {
+            session.SetSendCallback([&response](std::vector<std::byte>&& data) -> Result {
+                response.assign(reinterpret_cast<const char*>(data.data()), data.size());
+                return Result {};
+            });
+        }
     }   // namespace
 
     TEST(HttpSessionTest, NullRouterReturnsNotFoundForValidRequest)
@@ -35,7 +43,7 @@ namespace Flux::Test
         const std::shared_ptr<HttpRouter> nullRouter;
         HttpProtocolSession session(nullRouter);
         std::string response;
-        session.SetSendCallback([&response](std::vector<std::byte>&& data) -> Result {
+        session.SetSendCallback([&response](std::vector<std::byte>&& data, bool) -> Result {
             response.assign(reinterpret_cast<const char*>(data.data()), data.size());
             return Result {};
         });
@@ -296,7 +304,7 @@ namespace Flux::Test
 
         HttpProtocolSession session(router);
         std::vector<std::byte> receivedData;
-        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data) -> Result {
+        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data, bool) -> Result {
             receivedData = std::move(data);
             return Result {};
         });
@@ -386,7 +394,7 @@ namespace Flux::Test
 
         HttpProtocolSession session(router);
         std::vector<std::byte> receivedData;
-        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data) -> Result {
+        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data, bool) -> Result {
             receivedData = std::move(data);
             return Result {};
         });
@@ -411,7 +419,7 @@ namespace Flux::Test
 
         HttpProtocolSession session(router);
         std::vector<std::byte> receivedData;
-        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data) -> Result {
+        session.SetSendCallback([&receivedData](std::vector<std::byte>&& data, bool) -> Result {
             receivedData = std::move(data);
             return Result {};
         });
@@ -640,31 +648,49 @@ namespace Flux::Test
 
     // === Malformed request tests ===
 
-    TEST(HttpSessionTest, MalformedInvalidMethod)
+    TEST(HttpSessionTest, MalformedRequestLine)
     {
         HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        bool closeAfterSend = false;
+        CaptureResponse(session, response);
+        session.SetCloseAfterSendCallback([&closeAfterSend] -> void { closeAfterSend = true; });
         session.SetMaxRequestSize(DefaultRequestSize);
 
-        constexpr std::string_view request = "INVALID / HTTP/1.1\r\nHost: example.com\r\n\r\n";
-        EXPECT_FALSE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        constexpr std::string_view request = "GE T / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 400 Bad Request"));
+        EXPECT_TRUE(closeAfterSend);
     }
 
     TEST(HttpSessionTest, MalformedMissingVersion)
     {
         HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        bool closeAfterSend = false;
+        CaptureResponse(session, response);
+        session.SetCloseAfterSendCallback([&closeAfterSend] -> void { closeAfterSend = true; });
         session.SetMaxRequestSize(DefaultRequestSize);
 
         constexpr std::string_view request = "GET /\r\nHost: example.com\r\n\r\n";
-        EXPECT_FALSE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 400 Bad Request"));
+        EXPECT_TRUE(closeAfterSend);
     }
 
     TEST(HttpSessionTest, MalformedMissingPath)
     {
         HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        bool closeAfterSend = false;
+        CaptureResponse(session, response);
+        session.SetCloseAfterSendCallback([&closeAfterSend] -> void { closeAfterSend = true; });
         session.SetMaxRequestSize(DefaultRequestSize);
 
         constexpr std::string_view request = "GET HTTP/1.1\r\nHost: example.com\r\n\r\n";
-        EXPECT_FALSE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 400 Bad Request"));
+        EXPECT_TRUE(closeAfterSend);
     }
 
     TEST(HttpSessionTest, MalformedIncompleteHeaders)
@@ -681,11 +707,45 @@ namespace Flux::Test
     TEST(HttpSessionTest, MalformedInvalidContentLength)
     {
         HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        bool closeAfterSend = false;
+        CaptureResponse(session, response);
+        session.SetCloseAfterSendCallback([&closeAfterSend] -> void { closeAfterSend = true; });
         session.SetMaxRequestSize(DefaultRequestSize);
 
         constexpr std::string_view
             request = "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: abc\r\n\r\n";
-        EXPECT_FALSE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 400 Bad Request"));
+        EXPECT_TRUE(closeAfterSend);
+    }
+
+    TEST(HttpSessionTest, RequestBufferLimitReturnsPayloadTooLarge)
+    {
+        HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        bool closeAfterSend = false;
+        CaptureResponse(session, response);
+        session.SetCloseAfterSendCallback([&closeAfterSend] -> void { closeAfterSend = true; });
+        session.SetMaxRequestSize(4);
+
+        constexpr std::string_view request = "GET /";
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 413 Payload Too Large"));
+        EXPECT_TRUE(closeAfterSend);
+    }
+
+    TEST(HttpSessionTest, HeaderLimitReturnsRequestHeaderFieldsTooLarge)
+    {
+        HttpProtocolSession session(MakeDefaultRouter());
+        std::string response;
+        CaptureResponse(session, response);
+        session.SetMaxRequestSize(16 * 1024);
+
+        const std::string request = "GET / HTTP/1.1\r\nHost: example.com\r\nX-Large: "
+                                  + std::string(9000, 'a') + "\r\n\r\n";
+        EXPECT_TRUE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        EXPECT_TRUE(response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"));
     }
 
     TEST(HttpSessionTest, MalformedContentLengthMismatch)

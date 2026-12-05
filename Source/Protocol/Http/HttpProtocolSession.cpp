@@ -52,10 +52,15 @@ namespace Flux
         : _httpRouter(router)
     {}
 
+    auto HttpProtocolSession::OnRequestSizeLimitExceeded() -> bool
+    {
+        return SendErrorResponse(HttpStatus::PayloadTooLarge);
+    }
+
     auto HttpProtocolSession::OnBytes(const std::span<const std::byte> bytes) -> bool
     {
         if (!BufferIncomingBytes(bytes))
-            return false;
+            return SendErrorResponse(HttpStatus::PayloadTooLarge);
 
         while (_leftoverBuffer.size() > 0)
         {
@@ -69,7 +74,12 @@ namespace Flux
                 ErrorLog("Failed to parse HTTP request. Error: {} (code: {})",
                          errorCode.message(),
                          errorCode.value());
-                return false;
+                const auto status = errorCode == boost::beast::http::error::body_limit
+                                      ? HttpStatus::PayloadTooLarge
+                                  : errorCode == boost::beast::http::error::header_limit
+                                      ? HttpStatus::RequestHeaderFieldsTooLarge
+                                      : HttpStatus::BadRequest;
+                return SendErrorResponse(status);
             }
 
             if (!requestParser.is_done())
@@ -145,6 +155,8 @@ namespace Flux
             if (const auto sendResult = SendToClient(std::move(serializedData)); !sendResult)
             {
                 ErrorLog("Failed to send HTTP response: {}", sendResult.error().message());
+                if (sendResult.error() == MakeErrorCode(Error::SendQueueFull))
+                    return SendErrorResponse(HttpStatus::ServiceUnavailable);
                 return false;
             }
 
@@ -155,6 +167,35 @@ namespace Flux
             }
         }
 
+        return true;
+    }
+
+    auto HttpProtocolSession::SendErrorResponse(const HttpStatus status) const -> bool
+    {
+        HttpResponse response;
+        response.Status(status).Version(11).KeepAlive(false);
+        response.Text(std::string(response.Reason()));
+
+        if (const auto sendResult = SendToClient(SerializeResponse(response.Raw())); sendResult)
+        {
+            CloseAfterSend();
+            return true;
+        }
+        else if (sendResult.error() != MakeErrorCode(Error::SendQueueFull))
+        {
+            return false;
+        }
+
+        HttpResponse unavailableResponse;
+        unavailableResponse.ServiceUnavailable().Version(11).KeepAlive(false).PreparePayload();
+        if (const auto sendResult = SendToClient(SerializeResponse(unavailableResponse.Raw()),
+                                                 true);
+            !sendResult)
+        {
+            return false;
+        }
+
+        CloseAfterSend();
         return true;
     }
 }   // namespace Flux

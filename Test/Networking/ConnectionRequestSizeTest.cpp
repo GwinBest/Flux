@@ -5,11 +5,13 @@
 #include <boost/asio/strand.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/write.hpp>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Networking/Connection.hpp"
@@ -100,18 +102,24 @@ namespace Flux::Test
                     << error.message();
             }
 
-            auto ExpectClosed() -> void
+            auto ExpectClosed(const std::string_view expectedResponse = {}) -> void
             {
                 ErrorCode error;
+                std::string response;
                 ASSERT_TRUE(PumpUntil(_context, [&] -> bool {
-                    std::byte byte {};
-                    EXPECT_EQ(_peer.read_some(boost::asio::buffer(&byte, 1), error), 0U);
+                    std::array<char, 4096> buffer {};
+                    const auto length = _peer.read_some(boost::asio::buffer(buffer), error);
+                    response.append(buffer.data(), length);
                     return error && error != boost::asio::error::would_block
                         && error != boost::asio::error::try_again;
                 }));
                 ASSERT_TRUE(error == boost::asio::error::eof
                             || error == boost::asio::error::connection_reset)
                     << error.message();
+                if (!expectedResponse.empty())
+                {
+                    EXPECT_TRUE(response.starts_with(expectedResponse)) << response;
+                }
 
                 const auto sent = AwaitFuture(_context, _connection->Send({}));
                 ASSERT_FALSE(sent.has_value());
@@ -138,7 +146,7 @@ namespace Flux::Test
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(requestBytes.first(defaultLimit)));
         ASSERT_NO_FATAL_FAILURE(ExpectOpen());
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(requestBytes.subspan(defaultLimit)));
-        ExpectClosed();
+        ExpectClosed("HTTP/1.1 413 Payload Too Large");
     }
 
     TEST_P(ConnectionRequestSizeBoundaryTest, CustomLimitAcceptsExactSizeAndRejectsOneMoreByte)
@@ -155,14 +163,14 @@ namespace Flux::Test
             ASSERT_NO_FATAL_FAILURE(ReceiveBytes(requestBytes.first(limit)));
             ASSERT_NO_FATAL_FAILURE(ExpectOpen());
             ASSERT_NO_FATAL_FAILURE(ReceiveBytes(requestBytes.subspan(limit)));
-            ExpectClosed();
+            ExpectClosed("HTTP/1.1 413 Payload Too Large");
             return;
         }
 
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(limit));
         ASSERT_NO_FATAL_FAILURE(ExpectOpen());
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(1));
-        ExpectClosed();
+        ExpectClosed("HTTP/1.1 413 Payload Too Large");
     }
 
     INSTANTIATE_TEST_SUITE_P(RequestLimits,
@@ -182,7 +190,7 @@ namespace Flux::Test
             ASSERT_NO_FATAL_FAILURE(ExpectOpen());
         }
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(1));
-        ExpectClosed();
+        ExpectClosed("HTTP/1.1 413 Payload Too Large");
     }
 
     TEST_F(ConnectionRequestSizeTest, ZeroLimitKeepsIdleConnectionOpenButRejectsFirstByte)
@@ -192,7 +200,27 @@ namespace Flux::Test
         ASSERT_NO_FATAL_FAILURE(ExpectOpen());
 
         ASSERT_NO_FATAL_FAILURE(ReceiveBytes(1));
-        ExpectClosed();
+        ExpectClosed("HTTP/1.1 413 Payload Too Large");
+    }
+
+    TEST_F(ConnectionRequestSizeTest, OversizedReadChunkReturnsPayloadTooLarge)
+    {
+        _connection->SetMaxRequestSize(1);
+        ASSERT_NO_FATAL_FAILURE(Start());
+
+        ASSERT_NO_FATAL_FAILURE(ReceiveBytes(2));
+        ExpectClosed("HTTP/1.1 413 Payload Too Large");
+    }
+
+    TEST_F(ConnectionRequestSizeTest, SendQueueLimitReturnsServiceUnavailable)
+    {
+        _connection->SetMaxSendQueue(1);
+        ASSERT_NO_FATAL_FAILURE(Start());
+
+        constexpr std::string_view request = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        ASSERT_NO_FATAL_FAILURE(
+            ReceiveBytes(std::as_bytes(std::span(request.data(), request.size()))));
+        ExpectClosed("HTTP/1.1 503 Service Unavailable");
     }
 
     TEST_F(ConnectionRequestSizeTest, IncreasingActiveLimitPreservesAlreadyReceivedBytes)

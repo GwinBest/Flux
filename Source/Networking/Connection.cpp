@@ -93,7 +93,7 @@ namespace Flux
         , _protocol(std::move(protocol))
     {}
 
-    auto Connection::QueueSend(std::vector<std::byte>&& data) -> Result
+    auto Connection::QueueSend(std::vector<std::byte>&& data, const bool emergency) -> Result
     {
         if (_status == Status::Closed)
             return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
@@ -104,21 +104,25 @@ namespace Flux
         if (data.empty())
             return {};
 
-        if (const auto maxSendQueue = GetMaxSendQueue();
-            Detail::WouldExceedSendQueueLimit(_pendingSendBytes, data.size(), maxSendQueue))
+        if (emergency)
+        {
+            if (_emergencySendUsed || data.size() > MaxEmergencySendBytes)
+                return std::unexpected(MakeErrorCode(Error::SendQueueFull));
+        }
+        else if (const auto maxSendQueue = GetMaxSendQueue();
+                 Detail::WouldExceedSendQueueLimit(_pendingSendBytes, data.size(), maxSendQueue))
         {
             ErrorLog("Send queue limit exceeded: pending: {} bytes, incoming: {} bytes, limit: {}",
                      _pendingSendBytes,
                      data.size(),
                      maxSendQueue);
-
             return std::unexpected(MakeErrorCode(Error::SendQueueFull));
-
-            // TODO: return http 503
         }
 
         _sendQueue.emplace_front(std::make_shared<std::vector<std::byte>>(std::move(data)));
         _pendingSendBytes += _sendQueue.front()->size();
+        if (emergency)
+            _emergencySendUsed = true;
 
         if (_sendQueue.size() == 1)
         {
@@ -149,13 +153,13 @@ namespace Flux
 
         if (_protocol)
         {
-            _protocol->SetSendCallback(
-                [self = weak_from_this()](std::vector<std::byte>&& data) -> Result {
-                    const auto locked = self.lock();
-                    if (!locked)
-                        return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
-                    return locked->QueueSend(std::move(data));
-                });
+            _protocol->SetSendCallback([self = weak_from_this()](std::vector<std::byte>&& data,
+                                                                 const bool emergency) -> Result {
+                const auto locked = self.lock();
+                if (!locked)
+                    return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
+                return locked->QueueSend(std::move(data), emergency);
+            });
             _protocol->SetCloseAfterSendCallback([self = weak_from_this()] -> void {
                 if (const auto locked = self.lock())
                     locked->_closeAfterSend = true;
@@ -267,20 +271,22 @@ namespace Flux
     auto Connection::ProcessRead(const std::size_t length) -> bool
     {
         const auto limit = GetMaxRequestSize();
+        if (_protocol)
+            _protocol->SetMaxRequestSize(limit);
+
         if (length > limit)
         {
             ErrorLog("Max request size exceeded! Current: {}, Limit: {}", length, limit);
+            if (_protocol && _protocol->OnRequestSizeLimitExceeded())
+                return true;
+
             CloseAfterFailure("request size limit exceeded");
-
-            // TODO: return http 413
-
             return false;
         }
 
         if (!_protocol)
             return true;
 
-        _protocol->SetMaxRequestSize(limit);
         const auto received = std::span(_readBuffer).first(length);
         if (_protocol->OnBytes(received))
             return true;

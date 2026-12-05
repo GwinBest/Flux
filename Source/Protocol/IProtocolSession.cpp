@@ -6,6 +6,11 @@
 
 namespace Flux
 {
+    auto IProtocolSession::OnRequestSizeLimitExceeded() -> bool
+    {
+        return false;
+    }
+
     auto IProtocolSession::SetMaxRequestSize(const std::size_t maxRequestSize) noexcept -> void
     {
         _leftoverBuffer.max_size(maxRequestSize);
@@ -19,6 +24,20 @@ namespace Flux
     auto IProtocolSession::SetSendCallback(const SendCallback& sendCallback) noexcept -> void
     {
         _sendCallback = sendCallback;
+    }
+
+    auto IProtocolSession::SetSendCallback(
+        const std::function<Result(std::vector<std::byte>&&)>& sendCallback) noexcept -> void
+    {
+        if (!sendCallback)
+        {
+            _sendCallback = {};
+            return;
+        }
+
+        _sendCallback = [sendCallback](std::vector<std::byte>&& data, bool) -> Result {
+            return sendCallback(std::move(data));
+        };
     }
 
     auto IProtocolSession::SetCloseAfterSendCallback(
@@ -56,7 +75,8 @@ namespace Flux
         return true;
     }
 
-    auto IProtocolSession::SendToClient(std::vector<std::byte>&& data) const noexcept -> Result
+    auto IProtocolSession::SendToClient(std::vector<std::byte>&& data,
+                                        const bool emergency) const noexcept -> Result
     {
         if (!_sendCallback)
         {
@@ -69,7 +89,7 @@ namespace Flux
             return {};
         }
 
-        if (const auto result = _sendCallback(std::move(data)); !result)
+        if (const auto result = _sendCallback(std::move(data), emergency); !result)
         {
             ErrorLog("Failed to queue or write response data: {}", result.error().message());
 
@@ -78,4 +98,5 @@ namespace Flux
 
         return {};
     }
+
 }   // namespace Flux

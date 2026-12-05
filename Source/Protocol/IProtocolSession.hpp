@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <span>
+#include <vector>
 
 #include "Utils/Error.hpp"
 
@@ -12,7 +13,7 @@ namespace Flux
     class IProtocolSession
     {
     public:
-        using SendCallback = std::function<Result(std::vector<std::byte>&&)>;
+        using SendCallback = std::function<Result(std::vector<std::byte>&&, bool)>;
         using CloseAfterSendCallback = std::function<void()>;
 
     public:
@@ -24,19 +25,23 @@ namespace Flux
         virtual ~IProtocolSession() = default;
 
         virtual auto OnBytes(const std::span<const std::byte> bytes) -> bool = 0;
+        virtual auto OnRequestSizeLimitExceeded() -> bool;
 
         auto SetMaxRequestSize(const std::size_t maxRequestSize) noexcept -> void;
 
         [[nodiscard]] auto GetMaxRequestSize() const noexcept -> std::size_t;
 
         auto SetSendCallback(const SendCallback& sendCallback) noexcept -> void;
+        auto SetSendCallback(
+            const std::function<Result(std::vector<std::byte>&&)>& sendCallback) noexcept -> void;
         auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) noexcept
             -> void;
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
 
-        auto SendToClient(std::vector<std::byte>&& data) const noexcept -> Result;
+        auto SendToClient(std::vector<std::byte>&& data, bool emergency = false) const noexcept
+            -> Result;
         auto CloseAfterSend() const noexcept -> void;
 
     protected:
