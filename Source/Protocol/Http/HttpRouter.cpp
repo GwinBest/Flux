@@ -11,9 +11,11 @@ namespace Flux
 {
     auto HttpRouter::AddRoute(const HttpRouteKey& key, const HttpHandler& handler) -> bool
     {
-        auto [it, inserted] = _route.try_emplace(   // NOLINT(*-identifier-length)
-            key,
-            handler);
+        bool inserted = false;
+        {
+            const std::unique_lock lock(_mutex);
+            inserted = _route.try_emplace(key, handler).second;
+        }
 
         if (!inserted)
         {
@@ -32,12 +34,16 @@ namespace Flux
             .Path = std::string(request.Path()),
         };
 
-        if (const auto it = _route.find(key); it != _route.end())   // NOLINT(*-identifier-length)
+        HttpHandler handler;
         {
-            it->second(request, response);
-            return true;
+            const std::shared_lock lock(_mutex);
+            const auto it = _route.find(key);   // NOLINT(*-identifier-length)
+            if (it == _route.end())
+                return false;
+            handler = it->second;
         }
 
-        return false;
+        handler(request, response);
+        return true;
     }
 }   // namespace Flux

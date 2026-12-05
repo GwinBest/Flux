@@ -2,6 +2,8 @@
 
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/string_body.hpp>
+#include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <utility>
 
@@ -47,6 +49,7 @@ namespace Flux
             -> bool;
 
     private:
+        mutable std::shared_mutex _mutex;
         std::unordered_map<HttpRouteKey, HttpHandler, RouteKeyHash> _route;
     };
 

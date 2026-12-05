@@ -4,10 +4,13 @@
 
 #include <boost/beast/http/field.hpp>
 #include <boost/beast/http/verb.hpp>
+#include <atomic>
+#include <barrier>
 #include <cstddef>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "Protocol/Http/HttpField.hpp"
 #include "Protocol/Http/HttpRequest.hpp"
@@ -204,6 +207,59 @@ namespace Flux::Test
         HttpResponse response;
 
         EXPECT_FALSE(router.MatchRoute(request, response));
+    }
+
+    TEST(HttpRouterTest, HandlerCanRegisterAnotherRoute)
+    {
+        HttpRouter router;
+        const HttpHandler handler = [&router](const HttpRequest&, HttpResponse&) -> void {
+            const HttpHandler nestedHandler = [](const HttpRequest&, HttpResponse&) -> void {};
+            EXPECT_TRUE(
+                router.AddRoute({.Method = HttpMethod::Get, .Path = "/nested"}, nestedHandler));
+        };
+        ASSERT_TRUE(router.AddRoute({.Method = HttpMethod::Get, .Path = "/test"}, handler));
+
+        HttpResponse response;
+        EXPECT_TRUE(router.MatchRoute(MakeGetRequest("/test"), response));
+        EXPECT_TRUE(router.MatchRoute(MakeGetRequest("/nested"), response));
+    }
+
+    TEST(HttpRouterTest, ConcurrentRouteRegistrationAndMatching)
+    {
+        constexpr std::size_t iterationCount = 1000;
+        HttpRouter router;
+        std::atomic<std::size_t> matchCount = 0;
+        std::atomic<bool> registrationSucceeded = true;
+        const HttpHandler handler = [&matchCount](const HttpRequest&, HttpResponse&) -> void {
+            matchCount.fetch_add(1, std::memory_order_relaxed);
+        };
+        const HttpHandler addedHandler = [](const HttpRequest&, HttpResponse&) -> void {};
+        ASSERT_TRUE(router.AddRoute({.Method = HttpMethod::Get, .Path = "/test"}, handler));
+
+        std::barrier startGate(2);
+        {
+            std::jthread writer(
+                [&router, &registrationSucceeded, &startGate, &addedHandler] -> void {
+                    startGate.arrive_and_wait();
+                    for (std::size_t i = 0; i < iterationCount; ++i)
+                    {
+                        const auto path = "/route/" + std::to_string(i);
+                        if (!router.AddRoute({.Method = HttpMethod::Get, .Path = path},
+                                             addedHandler))
+                            registrationSucceeded.store(false, std::memory_order_relaxed);
+                    }
+                });
+            std::jthread reader([&router, &startGate] -> void {
+                startGate.arrive_and_wait();
+                const auto request = MakeGetRequest("/test");
+                HttpResponse response;
+                for (std::size_t i = 0; i < iterationCount; ++i)
+                    (void)router.MatchRoute(request, response);
+            });
+        }
+
+        EXPECT_TRUE(registrationSucceeded.load(std::memory_order_relaxed));
+        EXPECT_EQ(matchCount.load(std::memory_order_relaxed), iterationCount);
     }
 
     TEST(HttpRouterTest, MatchRouteDifferentMethodReturnsFalse)
