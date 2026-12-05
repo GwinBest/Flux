@@ -121,47 +121,65 @@ namespace Flux
         if (idleTimeout <= std::chrono::seconds::zero())
             return std::unexpected(MakeErrorCode(Error::InvalidArgument));
 
-        std::unique_ptr<IProtocolSession> protocol;
-        if (_protocolSessionFactory)
         {
-            protocol = _protocolSessionFactory();
-            if (!protocol)
-                WarnLog("SessionFactory returned a null session");
-        }
-        else
-        {
-            WarnLog("No session factory configured; connections will accept but not process data");
-        }
-
-        const std::scoped_lock lock(_state->Mutex);
-        if (_state->Connections.size() >= _maxConnections)
-        {
-            ErrorCode errorCode;
-            errorCode = socket.close(errorCode);
-            return std::unexpected(MakeErrorCode(Error::ConnectionLimitReached));
-
-            // TODO: return http 503
+            const std::scoped_lock lock(_state->Mutex);
+            if (const auto activeConnections = _state->Connections.size();
+                activeConnections >= _maxConnections
+                || _state->PendingConnections >= _maxConnections - activeConnections)
+            {
+                ErrorCode errorCode;
+                errorCode = socket.close(errorCode);
+                return std::unexpected(MakeErrorCode(Error::ConnectionLimitReached));
+            }
+            ++_state->PendingConnections;
         }
 
-        auto connection = ConnectionPtr(new Connection(
-            std::move(socket),
-            [weakState = std::weak_ptr(_state)](const ConnectionPtr& connectionToClose) -> void {
-                if (const auto state = weakState.lock())
-                {
-                    const std::scoped_lock closeLock(state->Mutex);
-                    state->Connections.erase(connectionToClose);
-                }
-            },
-            std::move(protocol),
-            ConnectionOptions {
-                .IdleTimeout = idleTimeout,
-                .MaxRequestSize = _connectionOptions.MaxRequestSize,
-                .MaxSendQueue = _connectionOptions.MaxSendQueue,
-            }));
+        try
+        {
+            std::unique_ptr<IProtocolSession> protocol;
+            if (_protocolSessionFactory)
+            {
+                protocol = _protocolSessionFactory();
+                if (!protocol)
+                    WarnLog("SessionFactory returned a null session");
+            }
+            else
+            {
+                WarnLog(
+                    "No session factory configured; connections will accept but not process data");
+            }
 
-        _state->Connections.insert(connection);
+            auto connection = ConnectionPtr(new Connection(
+                std::move(socket),
+                [weakState = std::weak_ptr(_state)](
+                    const ConnectionPtr& connectionToClose) -> void {
+                    if (const auto state = weakState.lock())
+                    {
+                        const std::scoped_lock closeLock(state->Mutex);
+                        state->Connections.erase(connectionToClose);
+                    }
+                },
+                std::move(protocol),
+                ConnectionOptions {
+                    .IdleTimeout = idleTimeout,
+                    .MaxRequestSize = _connectionOptions.MaxRequestSize,
+                    .MaxSendQueue = _connectionOptions.MaxSendQueue,
+                }));
 
-        return connection;
+            {
+                const std::scoped_lock lock(_state->Mutex);
+                _state->Connections.insert(connection);
+                --_state->PendingConnections;
+            }
+
+            return connection;
+        }
+        catch (...)
+        {
+            const std::scoped_lock lock(_state->Mutex);
+            --_state->PendingConnections;
+            throw;
+        }
     }
 
     auto ConnectionManager::CreateAndStartConnection(boost::asio::ip::tcp::socket&& socket) const

@@ -83,6 +83,7 @@ namespace Flux
         struct State final
         {
             std::unordered_set<ConnectionPtr> Connections;
+            std::size_t PendingConnections = 0;
             std::mutex Mutex;
         };
 
