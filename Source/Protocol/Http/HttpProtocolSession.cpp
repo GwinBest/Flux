@@ -64,10 +64,20 @@ namespace Flux
 
         while (_leftoverBuffer.size() > 0)
         {
-            boost::beast::http::request_parser<boost::beast::http::string_body> requestParser;
+            if (!_requestParser)
+                _requestParser.emplace();
+
             boost::beast::error_code errorCode;
 
-            const size_t bytesConsumed = requestParser.put(_leftoverBuffer.data(), errorCode);
+            const auto bytesConsumed = _requestParser->put(_leftoverBuffer.data(), errorCode);
+            _leftoverBuffer.consume(bytesConsumed);
+            const auto maxRequestSize = GetMaxRequestSize();
+            if (_currentRequestSize > maxRequestSize
+                || bytesConsumed > maxRequestSize - _currentRequestSize)
+            {
+                return SendErrorResponse(HttpStatus::PayloadTooLarge);
+            }
+            _currentRequestSize += bytesConsumed;
 
             if (errorCode && errorCode != boost::beast::http::error::need_more)
             {
@@ -82,12 +92,12 @@ namespace Flux
                 return SendErrorResponse(status);
             }
 
-            if (!requestParser.is_done())
+            if (!_requestParser->is_done())
                 break;
 
-            _leftoverBuffer.consume(bytesConsumed);
-
-            const auto rawRequest = requestParser.release();
+            const auto rawRequest = _requestParser->release();
+            _requestParser.reset();
+            _currentRequestSize = 0;
             const HttpRequest httpRequest(rawRequest);
             HttpResponse response;
 

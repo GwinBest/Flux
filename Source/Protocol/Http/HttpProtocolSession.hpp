@@ -2,7 +2,9 @@
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "Protocol/Http/HttpRouter.hpp"
@@ -20,8 +22,12 @@ namespace Flux
         auto OnRequestSizeLimitExceeded() -> bool override;
 
     private:
+        using RequestParser = boost::beast::http::request_parser<boost::beast::http::string_body>;
+
         auto SendErrorResponse(HttpStatus status) const -> bool;
 
         std::shared_ptr<HttpRouter> _httpRouter;
+        std::optional<RequestParser> _requestParser;
+        std::size_t _currentRequestSize = 0;
     };
 }   // namespace Flux

@@ -163,12 +163,45 @@ namespace Flux::Test
         }
     }
 
+    TEST(HttpSessionTest, AcceptsRequestBodyDeliveredOneByteAtATime)
+    {
+        const auto router = MakeDefaultRouter();
+        bool handlerCalled = false;
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Post, .Path = "/submit"},
+            [&handlerCalled](const HttpRequest& httpRequest, HttpResponse& response) -> void {
+                handlerCalled = httpRequest.Body() == "body";
+                response.Ok();
+            }));
+
+        HttpProtocolSession session(router);
+        constexpr std::string_view
+            request = "POST /submit HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nbody";
+        session.SetMaxRequestSize(request.size());
+        session.SetSendCallback(
+            [](std::vector<std::byte>&&) -> Result {   // NOLINT(*-rvalue-reference-param-not-moved)
+                return Result {};
+            });
+
+        for (const auto character : request)
+        {
+            const auto byte = std::as_bytes(std::span(&character, 1));
+            ASSERT_TRUE(session.OnBytes(byte));
+        }
+
+        EXPECT_TRUE(handlerCalled);
+    }
+
     TEST(HttpSessionTest, AcceptsRequestWithBodySplitAcrossReadsAtExactLimit)
     {
         HttpProtocolSession session(MakeDefaultRouter());
         constexpr std::string_view
             request = "POST /submit HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nbody";
         session.SetMaxRequestSize(request.size());
+        session.SetSendCallback(
+            [](std::vector<std::byte>&&) -> Result {   // NOLINT(*-rvalue-reference-param-not-moved)
+                return Result {};
+            });
         const auto requestBytes = std::as_bytes(std::span(request.data(), request.size()));
         constexpr auto bodyOffset = request.size() - 4;
 
@@ -452,6 +485,10 @@ namespace Flux::Test
     {
         HttpProtocolSession session(MakeDefaultRouter());
         session.SetMaxRequestSize(DefaultRequestSize);
+        session.SetSendCallback(
+            [](std::vector<std::byte>&&) -> Result {   // NOLINT(*-rvalue-reference-param-not-moved)
+                return Result {};
+            });
 
         // POST body split across reads: headers first, then body.
         // The parser buffers data across calls — verify no error.
