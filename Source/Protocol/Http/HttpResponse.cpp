@@ -1,5 +1,7 @@
 #include "HttpResponse.hpp"
 
+#include <charconv>
+
 namespace Flux
 {
     HttpResponse::HttpResponse(const Detail::HttpResponse& src)
@@ -278,7 +280,16 @@ namespace Flux
             boost::beast::http::field::content_length);
         if (it != Detail::HttpResponse::base().end())
         {
-            return std::stoull(std::string(it->value()));
+            const auto value = it->value();
+            if (!value.empty())
+            {
+                std::uint64_t length {};
+                const auto [ptr, error] = std::from_chars(value.data(),
+                                                          value.data() + value.size(),
+                                                          length);
+                if (error == std::errc {} && ptr == value.data() + value.size())
+                    return length;
+            }
         }
         return 0;
     }
