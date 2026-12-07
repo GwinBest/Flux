@@ -1,4 +1,5 @@
 #include "Networking/Acceptor.hpp"
+#include "Networking/AcceptorRetryPolicy.hpp"
 
 #include "gtest/gtest.h"
 
@@ -126,6 +127,41 @@ namespace Flux::Test
     static_assert(!std::is_move_constructible_v<Acceptor>);
     static_assert(!std::is_move_assignable_v<Acceptor>);
     static_assert(std::is_nothrow_destructible_v<Acceptor>);
+
+    TEST(AcceptorRetryPolicyTest, ClassifiesCancellationClientAbortsRetryableAndFatalErrors)
+    {
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::operation_aborted),
+                  Detail::AcceptErrorPolicy::Cancelled);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::connection_aborted),
+                  Detail::AcceptErrorPolicy::RetryImmediately);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::connection_reset),
+                  Detail::AcceptErrorPolicy::RetryImmediately);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::no_descriptors),
+                  Detail::AcceptErrorPolicy::RetryWithBackoff);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::bad_descriptor),
+                  Detail::AcceptErrorPolicy::StopRetrying);
+    }
+
+    TEST(AcceptorRetryPolicyTest, ExponentiallyIncreasesRetryDelayUpToFiveSeconds)
+    {
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(0), 100ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(1), 100ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(2), 200ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(3), 400ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(7), 5s);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(std::numeric_limits<std::size_t>::max()), 5s);
+    }
+
+    TEST(AcceptorRetryPolicyTest, RateLimitsWarningsToTheFirstAndEveryTenthFailure)
+    {
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(0));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(1));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(2));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(9));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(10));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(11));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(20));
+    }
 
     TEST(AcceptorFactoryTest, CreatesSharedAcceptorBoundToEndpoint)
     {

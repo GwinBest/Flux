@@ -2,7 +2,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/steady_timer.hpp>
-#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <future>
@@ -46,6 +46,7 @@ namespace Flux
             NotInitialized,
             Initialized,
             Started,
+            Failed,
             Stopped,
         };
 
@@ -69,7 +70,7 @@ namespace Flux
         boost::asio::ip::tcp::acceptor _acceptor;
 
         boost::asio::steady_timer _retryTimer;
-        static constexpr auto RetryInterval = std::chrono::milliseconds(100);
+        std::size_t _consecutiveAcceptFailures = 0;
 
         ConnectionManager _connectionManager;
 

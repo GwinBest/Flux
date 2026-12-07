@@ -4,6 +4,7 @@
 #include <boost/asio/error.hpp>
 #include <exception>
 
+#include "Networking/AcceptorRetryPolicy.hpp"
 #include "Networking/KeepAlive.hpp"
 #include "Utils/Async.hpp"
 #include "Utils/Log.hpp"
@@ -62,7 +63,8 @@ namespace Flux
 
     auto Acceptor::StopAccepting() -> Result
     {
-        if (_status != Status::Initialized && _status != Status::Started)
+        if (_status != Status::Initialized && _status != Status::Started
+            && _status != Status::Failed)
         {
             WarnLog("Stop rejected: acceptor is not started");
             return std::unexpected(MakeErrorCode(Error::AcceptorNotStarted));
@@ -212,6 +214,8 @@ namespace Flux
 
         if (!errorCode)
         {
+            _consecutiveAcceptFailures = 0;
+
             if (const auto keepAliveError = ConfigureKeepAlive(acceptedSocket))
             {
                 ErrorLog("Failed to enable TCP keepalive for accepted client connection: {}",
@@ -254,16 +258,41 @@ namespace Flux
                 ErrorLog("Failed to process accepted client connection: unknown exception");
             }
         }
-        else if (errorCode == boost::asio::error::operation_aborted)
-        {
-            DebugLog("Acceptor async accept canceled");
-            return;
-        }
         else
         {
-            WarnLog("Acceptor async accept failed: {}", errorCode.message());
+            const auto policy = Detail::ClassifyAcceptError(errorCode);
+            if (policy == Detail::AcceptErrorPolicy::Cancelled)
+            {
+                DebugLog("Acceptor async accept canceled");
+                return;
+            }
 
-            _retryTimer.expires_after(RetryInterval);
+            if (policy == Detail::AcceptErrorPolicy::RetryImmediately)
+            {
+                DoAccept();
+                return;
+            }
+
+            if (policy == Detail::AcceptErrorPolicy::StopRetrying)
+            {
+                _status = Status::Failed;
+                ErrorLog("Acceptor async accept failed with non-retryable error: {}",
+                         errorCode.message());
+                return;
+            }
+
+            ++_consecutiveAcceptFailures;
+            const auto retryInterval = Detail::GetAcceptRetryDelay(_consecutiveAcceptFailures);
+            if (Detail::ShouldLogAcceptFailure(_consecutiveAcceptFailures))
+            {
+                WarnLog(
+                    "Acceptor async accept failed; retrying in {}ms (consecutive failures={}): {}",
+                    retryInterval.count(),
+                    _consecutiveAcceptFailures,
+                    errorCode.message());
+            }
+
+            _retryTimer.expires_after(retryInterval);
 
             _retryTimer.async_wait(
                 [weakSelf = weak_from_this()](const ErrorCode& timerError) -> void {
