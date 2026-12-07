@@ -21,13 +21,13 @@ namespace Flux
         return _leftoverBuffer.max_size();
     }
 
-    auto IProtocolSession::SetSendCallback(const SendCallback& sendCallback) noexcept -> void
+    auto IProtocolSession::SetSendCallback(const SendCallback& sendCallback) -> void
     {
         _sendCallback = sendCallback;
     }
 
     auto IProtocolSession::SetSendCallback(
-        const std::function<Result(std::vector<std::byte>&&)>& sendCallback) noexcept -> void
+        const std::function<Result(std::vector<std::byte>&&)>& sendCallback) -> void
     {
         if (!sendCallback)
         {
@@ -40,16 +40,24 @@ namespace Flux
         };
     }
 
-    auto IProtocolSession::SetCloseAfterSendCallback(
-        const CloseAfterSendCallback& closeCallback) noexcept -> void
+    auto IProtocolSession::SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback)
+        -> void
     {
         _closeAfterSendCallback = closeCallback;
     }
 
-    auto IProtocolSession::CloseAfterSend() const noexcept -> void
+    auto IProtocolSession::CloseAfterSend() const -> Result
     {
-        if (_closeAfterSendCallback)
-            _closeAfterSendCallback();
+        try
+        {
+            if (_closeAfterSendCallback)
+                _closeAfterSendCallback();
+        }
+        catch (...)
+        {
+            return std::unexpected(MakeErrorCode(Error::ConnectionException));
+        }
+        return {};
     }
 
     auto IProtocolSession::BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool
@@ -75,8 +83,8 @@ namespace Flux
         return true;
     }
 
-    auto IProtocolSession::SendToClient(std::vector<std::byte>&& data,
-                                        const bool emergency) const noexcept -> Result
+    auto IProtocolSession::SendToClient(std::vector<std::byte>&& data, const bool emergency) const
+        -> Result
     {
         if (!_sendCallback)
         {
@@ -89,7 +97,17 @@ namespace Flux
             return {};
         }
 
-        if (const auto result = _sendCallback(std::move(data), emergency); !result)
+        Result result;
+        try
+        {
+            result = _sendCallback(std::move(data), emergency);
+        }
+        catch (...)
+        {
+            return std::unexpected(MakeErrorCode(Error::ConnectionException));
+        }
+
+        if (!result)
         {
             ErrorLog("Failed to queue or write response data: {}", result.error().message());
 

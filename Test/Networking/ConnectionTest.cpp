@@ -16,6 +16,7 @@
 #include <memory>
 #include <numeric>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,15 @@ namespace Flux::Test
         using namespace std::chrono_literals;
         namespace Http = boost::beast::http;
         constexpr std::size_t PayloadPatternPeriod = 251;
+
+        class ThrowingProtocolSession final : public IProtocolSession
+        {
+        public:
+            auto OnBytes(std::span<const std::byte>) -> bool override
+            {
+                throw std::runtime_error("protocol callback failed");
+            }
+        };
 
         class ConnectionTest : public testing::Test
         {
@@ -417,6 +427,39 @@ namespace Flux::Test
 
         // Allow the server to process the malformed request and close the connection.
         boost::asio::steady_timer settle(context, 50ms);
+        AwaitFuture(context, settle.async_wait(boost::asio::use_future));
+
+        const auto sendResult = AwaitFuture(context, connection->Send({}));
+        ASSERT_FALSE(sendResult.has_value());
+        EXPECT_EQ(sendResult.error(), MakeErrorCode(Error::ConnectionClosed));
+    }
+
+    TEST(ConnectionAsyncTest, ProtocolCallbackExceptionClosesConnection)
+    {
+        boost::asio::io_context context;
+        const auto strand = boost::asio::make_strand(context);
+        const ConnectionManager manager(1,
+                                        ConnectionOptions(),
+                                        [] -> std::unique_ptr<IProtocolSession> {
+                                            return std::make_unique<ThrowingProtocolSession>();
+                                        });
+        Tcp::acceptor listener(context, {boost::asio::ip::address_v4::loopback(), 0});
+        Tcp::socket peer(context);
+        peer.connect(listener.local_endpoint());
+        Tcp::socket socket(strand);
+        listener.accept(socket);
+        const auto result = manager.CreateConnection(std::move(socket));
+        ASSERT_TRUE(result.has_value());
+        const auto connection = *result;
+        ASSERT_TRUE(AwaitFuture(context, connection->AsyncStart()).has_value());
+
+        const std::array request {std::byte {1}};
+        auto write = boost::asio::async_write(peer,
+                                              boost::asio::buffer(request),
+                                              boost::asio::use_future);
+        ASSERT_EQ(AwaitFuture(context, std::move(write)), request.size());
+
+        boost::asio::steady_timer settle(context, 20ms);
         AwaitFuture(context, settle.async_wait(boost::asio::use_future));
 
         const auto sendResult = AwaitFuture(context, connection->Send({}));

@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,47 @@ namespace Flux::Test
                 return Result {};
             });
         }
+
+        class CallbackTestSession final : public IProtocolSession
+        {
+        public:
+            auto OnBytes(std::span<const std::byte>) -> bool override { return true; }
+
+            auto Send(std::vector<std::byte>&& data) const -> Result
+            {
+                return SendToClient(std::move(data));
+            }
+
+            auto CloseAfterSendForTest() const -> Result { return CloseAfterSend(); }
+        };
+
+        struct ThrowOnCopySendCallback final
+        {
+            ThrowOnCopySendCallback() = default;
+
+            ThrowOnCopySendCallback(const ThrowOnCopySendCallback&)
+            {
+                throw std::runtime_error("callback copy failed");
+            }
+
+            ThrowOnCopySendCallback(ThrowOnCopySendCallback&&) = default;
+
+            auto operator()(std::vector<std::byte>&&, bool) const -> Result { return {}; }
+        };
+
+        struct ThrowOnCopyCloseCallback final
+        {
+            ThrowOnCopyCloseCallback() = default;
+
+            ThrowOnCopyCloseCallback(const ThrowOnCopyCloseCallback&)
+            {
+                throw std::runtime_error("callback copy failed");
+            }
+
+            ThrowOnCopyCloseCallback(ThrowOnCopyCloseCallback&&) = default;
+
+            auto operator()() const -> void {}
+        };
     }   // namespace
 
     TEST(HttpSessionTest, NullRouterReturnsNotFoundForValidRequest)
@@ -410,6 +452,33 @@ namespace Flux::Test
 
         constexpr std::string_view request = "GET /test HTTP/1.1\r\nHost: example.com\r\n\r\n";
         EXPECT_FALSE(session.OnBytes(std::as_bytes(std::span(request.data(), request.size()))));
+    }
+
+    TEST(IProtocolSessionTest, ThrowingCallbacksReturnConnectionException)
+    {
+        CallbackTestSession session;
+        session.SetSendCallback([](std::vector<std::byte>&&, bool) -> Result {
+            throw std::runtime_error("send callback failed");
+        });
+        const auto sendResult = session.Send({std::byte {1}});
+        ASSERT_FALSE(sendResult.has_value());
+        EXPECT_EQ(sendResult.error(), MakeErrorCode(Error::ConnectionException));
+
+        session.SetCloseAfterSendCallback(
+            [] -> void { throw std::runtime_error("close callback failed"); });
+        const auto closeResult = session.CloseAfterSendForTest();
+        ASSERT_FALSE(closeResult.has_value());
+        EXPECT_EQ(closeResult.error(), MakeErrorCode(Error::ConnectionException));
+    }
+
+    TEST(IProtocolSessionTest, ThrowingCallbackCopiesPropagateExceptions)
+    {
+        CallbackTestSession session;
+        const IProtocolSession::SendCallback sendCallback {ThrowOnCopySendCallback {}};
+        const IProtocolSession::CloseAfterSendCallback closeCallback {ThrowOnCopyCloseCallback {}};
+
+        EXPECT_THROW(session.SetSendCallback(sendCallback), std::runtime_error);
+        EXPECT_THROW(session.SetCloseAfterSendCallback(closeCallback), std::runtime_error);
     }
 
     // === HTTP Framing tests ===

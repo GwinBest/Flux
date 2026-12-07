@@ -31,18 +31,16 @@ namespace Flux
 
         [[nodiscard]] auto GetMaxRequestSize() const noexcept -> std::size_t;
 
-        auto SetSendCallback(const SendCallback& sendCallback) noexcept -> void;
-        auto SetSendCallback(
-            const std::function<Result(std::vector<std::byte>&&)>& sendCallback) noexcept -> void;
-        auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) noexcept
+        auto SetSendCallback(const SendCallback& sendCallback) -> void;
+        auto SetSendCallback(const std::function<Result(std::vector<std::byte>&&)>& sendCallback)
             -> void;
+        auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) -> void;
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
 
-        auto SendToClient(std::vector<std::byte>&& data, bool emergency = false) const noexcept
-            -> Result;
-        auto CloseAfterSend() const noexcept -> void;
+        auto SendToClient(std::vector<std::byte>&& data, bool emergency = false) const -> Result;
+        auto CloseAfterSend() const -> Result;
 
     protected:
         boost::beast::flat_buffer _leftoverBuffer;

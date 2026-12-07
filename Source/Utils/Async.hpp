@@ -14,7 +14,17 @@ namespace Flux
     auto DispatchOperation(const boost::asio::any_io_executor& executor, Operation&& operation)
         -> std::future<Result>
     {
-        std::packaged_task<Result()> task(std::forward<Operation>(operation));
+        std::packaged_task<Result()> task(
+            [operation = std::forward<Operation>(operation)]() mutable -> Result {
+                try
+                {
+                    return operation();
+                }
+                catch (...)
+                {
+                    return std::unexpected(MakeErrorCode(Error::ConnectionException));
+                }
+            });
         auto future = task.get_future();
 
         boost::asio::dispatch(executor, [task = std::move(task)] mutable -> void { task(); });

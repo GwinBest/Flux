@@ -172,7 +172,9 @@ namespace Flux
 
             if (!httpRequest.KeepAlive())
             {
-                CloseAfterSend();
+                if (!CloseAfterSend())
+                    return false;
+
                 break;
             }
         }
@@ -188,7 +190,9 @@ namespace Flux
 
         if (const auto sendResult = SendToClient(SerializeResponse(response.Raw())); sendResult)
         {
-            CloseAfterSend();
+            if (!CloseAfterSend())
+                return false;
+
             return true;
         }
         else if (sendResult.error() != MakeErrorCode(Error::SendQueueFull))
@@ -205,7 +209,6 @@ namespace Flux
             return false;
         }
 
-        CloseAfterSend();
-        return true;
+        return CloseAfterSend().has_value();
     }
 }   // namespace Flux

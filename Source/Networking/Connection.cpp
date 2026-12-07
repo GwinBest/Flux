@@ -246,25 +246,37 @@ namespace Flux
         if (_status != Status::Started)
             return;
 
-        if (errorCode)
+        try
         {
-            WarnLog("Connection async read failed: {}", errorCode.message());
-            CloseAfterFailure("async read failure");
-            return;
+            if (errorCode)
+            {
+                WarnLog("Connection async read failed: {}", errorCode.message());
+                CloseAfterFailure("async read failure");
+                return;
+            }
+
+            if (!ProcessRead(length))
+                return;
+
+            if (_closeAfterSend)
+                return;
+
+            RestartIdleTimer();
+
+            if (const auto result = DoRead(); !result)
+            {
+                ErrorLog("Failed to restart connection read: {}", result.error().message());
+                CloseAfterFailure("read restart failure");
+            }
         }
-
-        if (!ProcessRead(length))
-            return;
-
-        if (_closeAfterSend)
-            return;
-
-        RestartIdleTimer();
-
-        if (const auto result = DoRead(); !result)
+        catch (...)
         {
-            ErrorLog("Failed to restart connection read: {}", result.error().message());
-            CloseAfterFailure("read restart failure");
+            try
+            {
+                static_cast<void>(Close());
+            }
+            catch (...)
+            {}
         }
     }
 
