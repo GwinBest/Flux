@@ -173,6 +173,25 @@ namespace Flux::Test
         EXPECT_EQ(request.Method(), HttpMethod::Unknown);
     }
 
+    TEST(HttpRequestTest, MethodStringReturnsKnownMethod)
+    {
+        Detail::HttpRequest src;
+        src.method(boost::beast::http::verb::get);
+        const HttpRequest request(std::move(src));
+
+        EXPECT_EQ(request.MethodString(), "GET");
+    }
+
+    TEST(HttpRequestTest, MethodStringPreservesExtensionMethod)
+    {
+        Detail::HttpRequest src;
+        src.method_string("CUSTOM-METHOD");
+        const HttpRequest request(std::move(src));
+
+        EXPECT_EQ(request.Method(), HttpMethod::Unknown);
+        EXPECT_EQ(request.MethodString(), "CUSTOM-METHOD");
+    }
+
     // === Version() ===
 
     TEST(HttpRequestTest, VersionReturns11ForHttp1_1)

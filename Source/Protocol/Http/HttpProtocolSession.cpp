@@ -122,7 +122,7 @@ namespace Flux
                     response.NotFound().Text("404 Not Found");
 
                     WarnLog("Endpoint not found (404): method={}, path={}",
-                            ToString(httpRequest.Method()),
+                            httpRequest.MethodString(),
                             httpRequest.Path());
                 }
                 else
@@ -138,7 +138,7 @@ namespace Flux
                     response.Set(HttpField::Allow, allowHeader);
 
                     WarnLog("Method not allowed (405): method={}, path={}, allowed={}",
-                            ToString(httpRequest.Method()),
+                            httpRequest.MethodString(),
                             httpRequest.Path(),
                             allowHeader);
                 }
