@@ -3,6 +3,7 @@
 #include <boost/beast/core.hpp>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <span>
 #include <vector>
 
