@@ -12,6 +12,12 @@ namespace Flux
 {
     auto HttpRouter::AddRoute(const HttpRouteKey& key, const HttpHandler& handler) -> bool
     {
+        if (!handler)
+        {
+            WarnLog("Route handler is empty: {} '{}'", ToString(key.Method), key.Path);
+            return false;
+        }
+
         bool inserted = false;
         {
             const std::unique_lock lock(_mutex);

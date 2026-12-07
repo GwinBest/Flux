@@ -548,28 +548,17 @@ namespace Flux::Test
         EXPECT_TRUE(called);
     }
 
-    TEST(HttpRouterTest, NullHandlerDoesNotCrash)
+    TEST(HttpRouterTest, AddRouteRejectsEmptyHandler)
     {
         HttpRouter router;
         const HttpRouteKey key {.Method = HttpMethod::Get, .Path = "/null"};
-        const HttpHandler handler;   // empty/null handler
+        const HttpHandler handler;
 
-        EXPECT_TRUE(router.AddRoute(key, handler));
+        EXPECT_FALSE(router.AddRoute(key, handler));
 
         const HttpRequest request = MakeGetRequest("/null");
-
-        // MatchRoute should return true (route found), but calling null handler should throw
-        bool threw = false;
-        try
-        {
-            HttpResponse response;
-            (void)router.MatchRoute(request, response);
-        }
-        catch (const std::bad_function_call&)
-        {
-            threw = true;
-        }
-        EXPECT_TRUE(threw);
+        HttpResponse response;
+        EXPECT_FALSE(router.MatchRoute(request, response));
     }
 
 }   // namespace Flux::Test
