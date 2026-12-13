@@ -15,7 +15,8 @@ namespace Flux
         -> std::future<Result>
     {
         std::packaged_task<Result()> task(
-            [operation = std::forward<Operation>(operation)] mutable -> Result {
+            [operation = std::forward<Operation>(
+                 operation)]() mutable -> Result {   // NOLINT(*-redundant-lambda-parameter-list)
                 try
                 {
                     return operation();
@@ -26,8 +27,10 @@ namespace Flux
                 }
             });
         auto future = task.get_future();
-
-        boost::asio::dispatch(executor, [task = std::move(task)] mutable -> void { task(); });
+        boost::asio::dispatch(
+            executor,
+            [task = std::move(task)]() mutable       // NOLINT(*-redundant-lambda-parameter-list)
+            -> void { task(); });
         return future;
     }
 }   // namespace Flux
