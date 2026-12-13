@@ -27,7 +27,10 @@ namespace Flux
                 }
             });
         auto future = task.get_future();
-        boost::asio::dispatch(executor, [task = std::move(task)]() mutable -> void { task(); });
+        boost::asio::dispatch(
+            executor,
+            [task = std::move(task)]() mutable       // NOLINT(*-redundant-lambda-parameter-list)
+            -> void { task(); });
         return future;
     }
 }   // namespace Flux
