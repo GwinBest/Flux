@@ -437,20 +437,20 @@ namespace Flux::Test
         EXPECT_FALSE(router->MatchRoute(request, response));
     }
 
-    TEST(HttpServerTest, NullHandlerInGet)
+    TEST(HttpServerTest, RejectsNullHandlerInGet)
     {
         const HttpServer server;
         const HttpHandler handler;   // empty/null handler
 
-        EXPECT_TRUE(server.Get("/null", handler));
+        EXPECT_FALSE(server.Get("/null", handler));
     }
 
-    TEST(HttpServerTest, NullHandlerInPost)
+    TEST(HttpServerTest, RejectsNullHandlerInPost)
     {
         const HttpServer server;
         const HttpHandler handler;   // empty/null handler
 
-        EXPECT_TRUE(server.Post("/null", handler));
+        EXPECT_FALSE(server.Post("/null", handler));
     }
 
     TEST(HttpServerTest, MultipleRoutesDifferentPaths)

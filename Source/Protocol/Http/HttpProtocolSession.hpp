@@ -24,7 +24,16 @@ namespace Flux
     private:
         using RequestParser = boost::beast::http::request_parser<boost::beast::http::string_body>;
 
+        enum class RequestProcessingResult
+        {
+            Continue,
+            Stop,
+            Failed
+        };
+
         auto SendErrorResponse(HttpStatus status) const -> bool;
+        auto ProcessBufferedBytes() -> bool;
+        auto ProcessCompleteRequest() -> RequestProcessingResult;
 
         std::shared_ptr<HttpRouter> _httpRouter;
         std::optional<RequestParser> _requestParser;

@@ -64,6 +64,8 @@ namespace Flux
         auto DoAccept() -> void;
         auto OnAccept(const ErrorCode& errorCode, boost::asio::ip::tcp::socket acceptedSocket)
             -> void;
+        auto HandleAcceptedSocket(boost::asio::ip::tcp::socket&& acceptedSocket) -> void;
+        auto HandleAcceptError(const ErrorCode& errorCode) -> void;
 
     private:
         IoContextPool::Strand _strand;

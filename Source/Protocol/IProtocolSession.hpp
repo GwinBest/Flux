@@ -41,7 +41,7 @@ namespace Flux
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
 
         auto SendToClient(std::vector<std::byte>&& data, bool emergency = false) const -> Result;
-        auto CloseAfterSend() const -> Result;
+        [[nodiscard]] auto CloseAfterSend() const -> Result;
 
     protected:
         boost::beast::flat_buffer _leftoverBuffer;

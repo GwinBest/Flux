@@ -271,12 +271,10 @@ namespace Flux
         }
         catch (...)
         {
-            try
+            if (const auto result = Close(); !result)
             {
-                static_cast<void>(Close());
+                ErrorLog("Error during close: {}", result.error().message());
             }
-            catch (...)
-            {}
         }
     }
 

@@ -74,9 +74,10 @@ namespace Flux
 
         if (!routeMatched)
         {
-            std::ranges::sort(allowedMethods, [](const HttpMethod lhs, const HttpMethod rhs) {
-                return ToString(lhs) < ToString(rhs);
-            });
+            std::ranges::sort(allowedMethods,
+                              [](const HttpMethod lhs, const HttpMethod rhs) -> bool {
+                                  return ToString(lhs) < ToString(rhs);
+                              });
             return false;
         }
 

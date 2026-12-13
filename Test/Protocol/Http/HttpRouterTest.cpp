@@ -2,10 +2,10 @@
 
 #include "gtest/gtest.h"
 
-#include <boost/beast/http/field.hpp>
-#include <boost/beast/http/verb.hpp>
 #include <atomic>
 #include <barrier>
+#include <boost/beast/http/field.hpp>
+#include <boost/beast/http/verb.hpp>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -159,6 +159,15 @@ namespace Flux::Test
         const HttpHandler handler = [](const HttpRequest&, HttpResponse&) -> void {};
 
         EXPECT_TRUE(router.AddRoute(key, handler));
+    }
+
+    TEST(HttpRouterTest, AddRouteReturnsFalseForEmptyHandler)
+    {
+        HttpRouter router;
+        const HttpRouteKey key {.Method = HttpMethod::Get, .Path = "/test"};
+        const HttpHandler handler;
+
+        EXPECT_FALSE(router.AddRoute(key, handler));
     }
 
     TEST(HttpRouterTest, AddRouteReturnsFalseForDuplicateRoute)

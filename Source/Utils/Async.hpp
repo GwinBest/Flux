@@ -15,7 +15,7 @@ namespace Flux
         -> std::future<Result>
     {
         std::packaged_task<Result()> task(
-            [operation = std::forward<Operation>(operation)]() mutable -> Result {
+            [operation = std::forward<Operation>(operation)] mutable -> Result {
                 try
                 {
                     return operation();

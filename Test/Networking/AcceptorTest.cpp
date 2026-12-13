@@ -1,5 +1,4 @@
 #include "Networking/Acceptor.hpp"
-#include "Networking/AcceptorRetryPolicy.hpp"
 
 #include "gtest/gtest.h"
 
@@ -23,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "Networking/AcceptorRetryPolicy.hpp"
 #include "Networking/IoContextPool.hpp"
 #include "Support/Async.hpp"
 #include "Support/Socket.hpp"

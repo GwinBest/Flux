@@ -280,14 +280,11 @@ namespace Flux
             boost::beast::http::field::content_length);
         if (it != Detail::HttpResponse::base().end())
         {
-            const auto value = it->value();
-            if (!value.empty())
+            if (const auto value = it->value(); !value.empty())
             {
                 std::uint64_t length {};
-                const auto [ptr, error] = std::from_chars(value.data(),
-                                                          value.data() + value.size(),
-                                                          length);
-                if (error == std::errc {} && ptr == value.data() + value.size())
+                if (const auto [ptr, error] = std::from_chars(value.begin(), value.end(), length);
+                    error == std::errc {} && ptr == value.end())
                     return length;
             }
         }
