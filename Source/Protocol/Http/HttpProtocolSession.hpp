@@ -3,6 +3,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,14 +25,14 @@ namespace Flux
     private:
         using RequestParser = boost::beast::http::request_parser<boost::beast::http::string_body>;
 
-        enum class RequestProcessingResult
+        enum class RequestProcessingResult : std::uint8_t
         {
             Continue,
             Stop,
             Failed
         };
 
-        auto SendErrorResponse(HttpStatus status) const -> bool;
+        [[nodiscard]] auto SendErrorResponse(HttpStatus status) const -> bool;
         auto ProcessBufferedBytes() -> bool;
         auto ProcessCompleteRequest() -> RequestProcessingResult;
 

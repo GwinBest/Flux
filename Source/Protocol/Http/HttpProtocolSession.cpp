@@ -180,6 +180,9 @@ namespace Flux
 
     auto HttpProtocolSession::ProcessCompleteRequest() -> RequestProcessingResult
     {
+        if (!_requestParser || !_requestParser->is_done())
+            return RequestProcessingResult::Failed;
+
         const auto rawRequest = _requestParser->release();
         _requestParser.reset();
         _currentRequestSize = 0;
