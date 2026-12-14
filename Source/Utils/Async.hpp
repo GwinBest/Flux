@@ -29,7 +29,7 @@ namespace Flux
         auto future = task.get_future();
         boost::asio::dispatch(
             executor,
-            [task = std::move(task)]() mutable       // NOLINT(*-redundant-lambda-parameter-list)
+            [task = std::move(task)]() mutable   // NOLINT(*-redundant-lambda-parameter-list)
             -> void { task(); });
         return future;
     }
