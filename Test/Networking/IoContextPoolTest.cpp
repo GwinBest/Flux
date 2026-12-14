@@ -2,6 +2,7 @@
 
 #include "gtest/gtest.h"
 
+#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -256,6 +257,50 @@ namespace Flux::Test
         EXPECT_TRUE(stopResult.has_value()) << ErrorMessage(stopResult);
         ASSERT_EQ(workerStopStatus, std::future_status::ready);
         EXPECT_EQ(workerStopResult.get(), MakeErrorCode(Error::IoContextPoolStopFromWorkerThread));
+    }
+
+    TEST(IoContextPoolStopTest, ConcurrentExternalAndWorkerStopCallsDoNotDeadlock)
+    {
+        IoContextPool pool(SingleThreadCount);
+        std::promise<void> workerReadyPromise;
+        auto workerReady = workerReadyPromise.get_future();
+        std::promise<void> allowWorkerStopPromise;
+        const auto allowWorkerStop = allowWorkerStopPromise.get_future();
+        std::promise<Result> workerStopResultPromise;
+        auto workerStopResult = workerStopResultPromise.get_future();
+
+        boost::asio::post(
+            pool.GetStrand(),
+            [&pool, &workerReadyPromise, &allowWorkerStop, &workerStopResultPromise] -> void {
+                workerReadyPromise.set_value();
+                allowWorkerStop.wait();
+                workerStopResultPromise.set_value(pool.Stop());
+            });
+
+        ASSERT_TRUE(pool.Run().has_value());
+        ASSERT_EQ(workerReady.wait_for(FutureTimeout), std::future_status::ready);
+
+        std::promise<Result> externalStopResultPromise;
+        auto externalStopResult = externalStopResultPromise.get_future();
+        std::barrier start(2);
+        std::jthread externalStopper([&] -> void {
+            start.arrive_and_wait();
+            externalStopResultPromise.set_value(pool.Stop());
+        });
+        start.arrive_and_wait();
+        allowWorkerStopPromise.set_value();
+
+        const auto workerStopStatus = workerStopResult.wait_for(FutureTimeout);
+        const auto externalStopStatus = externalStopResult.wait_for(FutureTimeout);
+
+        ASSERT_EQ(workerStopStatus, std::future_status::ready);
+        ASSERT_EQ(externalStopStatus, std::future_status::ready);
+        EXPECT_TRUE(externalStopResult.get().has_value());
+
+        const auto workerResult = workerStopResult.get();
+        ASSERT_FALSE(workerResult.has_value());
+        EXPECT_TRUE(workerResult.error() == MakeErrorCode(Error::IoContextPoolStopFromWorkerThread)
+                    || workerResult.error() == MakeErrorCode(Error::IoContextPoolNotRunning));
     }
 
     TEST(IoContextPoolDestructorTest, DestroysCleanlyAfterExplicitStop)

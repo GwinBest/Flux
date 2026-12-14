@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "Networking/AcceptorRetryPolicy.hpp"
 #include "Networking/IoContextPool.hpp"
 #include "Support/Async.hpp"
 #include "Support/Socket.hpp"
@@ -126,6 +127,41 @@ namespace Flux::Test
     static_assert(!std::is_move_constructible_v<Acceptor>);
     static_assert(!std::is_move_assignable_v<Acceptor>);
     static_assert(std::is_nothrow_destructible_v<Acceptor>);
+
+    TEST(AcceptorRetryPolicyTest, ClassifiesCancellationClientAbortsRetryableAndFatalErrors)
+    {
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::operation_aborted),
+                  Detail::AcceptErrorPolicy::Cancelled);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::connection_aborted),
+                  Detail::AcceptErrorPolicy::RetryImmediately);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::connection_reset),
+                  Detail::AcceptErrorPolicy::RetryImmediately);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::no_descriptors),
+                  Detail::AcceptErrorPolicy::RetryWithBackoff);
+        EXPECT_EQ(Detail::ClassifyAcceptError(boost::asio::error::bad_descriptor),
+                  Detail::AcceptErrorPolicy::StopRetrying);
+    }
+
+    TEST(AcceptorRetryPolicyTest, ExponentiallyIncreasesRetryDelayUpToFiveSeconds)
+    {
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(0), 100ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(1), 100ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(2), 200ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(3), 400ms);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(7), 5s);
+        EXPECT_EQ(Detail::GetAcceptRetryDelay(std::numeric_limits<std::size_t>::max()), 5s);
+    }
+
+    TEST(AcceptorRetryPolicyTest, RateLimitsWarningsToTheFirstAndEveryTenthFailure)
+    {
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(0));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(1));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(2));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(9));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(10));
+        EXPECT_FALSE(Detail::ShouldLogAcceptFailure(11));
+        EXPECT_TRUE(Detail::ShouldLogAcceptFailure(20));
+    }
 
     TEST(AcceptorFactoryTest, CreatesSharedAcceptorBoundToEndpoint)
     {
@@ -415,6 +451,39 @@ namespace Flux::Test
         context.restart();
         context.poll();
         EXPECT_TRUE(context.stopped());
+    }
+
+    TEST(AcceptorAsyncTest, ContinuesAcceptingWhenSessionFactoryThrows)
+    {
+        boost::asio::io_context context;
+        const auto endpoint = ReserveLoopbackEndpoint();
+        std::size_t factoryCalls = 0;
+        const SessionFactory sessionFactory = [&factoryCalls] -> std::unique_ptr<IProtocolSession> {
+            if (++factoryCalls == 1)
+                throw std::runtime_error("Session factory failed");
+            return nullptr;
+        };
+        const auto result = Acceptor::CreateAcceptor(boost::asio::make_strand(context),
+                                                     endpoint,
+                                                     std::nullopt,
+                                                     ConnectionOptions {},
+                                                     sessionFactory);
+        ASSERT_TRUE(result.has_value());
+        ASSERT_TRUE(AwaitFuture(context, Start(*result)).has_value());
+
+        Tcp::socket firstClient(context);
+        firstClient.connect(endpoint);
+        bool firstClientAccepted = false;
+        EXPECT_NO_THROW(
+            firstClientAccepted = PumpUntil(context, [&] -> bool { return factoryCalls >= 1; }));
+        ASSERT_TRUE(firstClientAccepted);
+
+        Tcp::socket laterClient(context);
+        laterClient.connect(endpoint);
+        EXPECT_TRUE(PumpUntil(context, [&] -> bool { return factoryCalls >= 2; }));
+        EXPECT_EQ(factoryCalls, 2U);
+
+        EXPECT_TRUE(AwaitFuture(context, Stop(*result)).has_value());
     }
 
     TEST(AcceptorAsyncTest, DestroyedAcceptorAllowsActiveClientToFinishSafely)

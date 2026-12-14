@@ -58,6 +58,29 @@ namespace Flux::Test
         worker.join();
     }
 
+    TEST(AsyncTest, DispatchOperationReturnsConnectionExceptionWhenOperationThrows)
+    {
+        boost::asio::io_context context;
+        const auto work = boost::asio::make_work_guard(context);
+        const boost::asio::strand<boost::asio::io_context::executor_type> strand(
+            context.get_executor());
+        const boost::asio::any_io_executor executor = strand;
+
+        auto future = DispatchOperation(executor, []() -> Result {
+            throw std::runtime_error("operation failed");
+        });
+
+        std::thread worker([&context] -> void { context.run(); });
+
+        ASSERT_EQ(future.wait_for(3s), std::future_status::ready);
+        const auto result = future.get();
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error(), MakeErrorCode(Error::ConnectionException));
+
+        context.stop();
+        worker.join();
+    }
+
     TEST(AsyncTest, DispatchOperationCapturesLambdaState)
     {
         boost::asio::io_context context;

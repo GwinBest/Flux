@@ -85,6 +85,26 @@ namespace Flux::Test
         EXPECT_EQ(factoryCalls, 1U);
     }
 
+    TEST(ConnectionManagerTest, DoesNotCreateProtocolSessionWhenCapacityIsReached)
+    {
+        std::size_t factoryCalls = 0;
+        const SessionFactory sessionFactory = [&] -> std::unique_ptr<IProtocolSession> {
+            ++factoryCalls;
+            return std::make_unique<TestProtocolSession>();
+        };
+        boost::asio::io_context context;
+        const ConnectionManager manager(1, ConnectionOptions(), sessionFactory);
+
+        const auto connection = manager.CreateConnection(boost::asio::ip::tcp::socket(context));
+        ASSERT_TRUE(connection.has_value());
+
+        const auto rejected = manager.CreateConnection(boost::asio::ip::tcp::socket(context));
+
+        ASSERT_FALSE(rejected.has_value());
+        EXPECT_EQ(rejected.error(), MakeErrorCode(Error::ConnectionLimitReached));
+        EXPECT_EQ(factoryCalls, 1U);
+    }
+
     TEST(ConnectionManagerTest, ConnectionFactoryPreservesDefaultAndCustomIdleTimeouts)
     {
         using namespace std::chrono_literals;

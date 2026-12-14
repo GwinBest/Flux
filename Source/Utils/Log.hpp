@@ -13,9 +13,9 @@ namespace Flux
     struct LogMessage final
     {
         template<typename Message>
-        explicit(false) LogMessage(
-            const Message& messageText,
-            const std::source_location sourceLocation = std::source_location::current()) noexcept
+        explicit(false)
+            LogMessage(const Message& messageText,
+                       const std::source_location sourceLocation = std::source_location::current())
             : Text([&messageText] -> std::string_view {
                 if constexpr (std::is_array_v<Message>)
                     return std::string_view(static_cast<const char*>(messageText));

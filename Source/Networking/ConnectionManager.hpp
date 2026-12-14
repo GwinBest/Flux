@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <system_error>
 #include <unordered_set>
 
 #include "Networking/Connection.hpp"
@@ -83,6 +84,7 @@ namespace Flux
         struct State final
         {
             std::unordered_set<ConnectionPtr> Connections;
+            std::size_t PendingConnections = 0;
             std::mutex Mutex;
         };
 

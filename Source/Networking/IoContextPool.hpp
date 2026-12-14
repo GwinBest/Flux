@@ -5,6 +5,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/strand.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -44,6 +45,7 @@ namespace Flux
             NotInitialized,
             Started,
             Running,
+            Stopping,
             Stopped,
         };
 

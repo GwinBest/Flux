@@ -2,8 +2,15 @@
 
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/string_body.hpp>
+#include <cstddef>
+#include <functional>
+#include <mutex>
+#include <shared_mutex>
+#include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "Protocol/Http/HttpMethod.hpp"
 
@@ -45,8 +52,12 @@ namespace Flux
 
         [[nodiscard]] auto MatchRoute(const HttpRequest& request, HttpResponse& response) const
             -> bool;
+        [[nodiscard]] auto MatchRoute(const HttpRequest& request,
+                                      HttpResponse& response,
+                                      std::vector<HttpMethod>& allowedMethods) const -> bool;
 
     private:
+        mutable std::shared_mutex _mutex;
         std::unordered_map<HttpRouteKey, HttpHandler, RouteKeyHash> _route;
     };
 

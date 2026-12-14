@@ -70,7 +70,7 @@ namespace Flux
         auto Start() -> Result;
         auto Close() -> Result;
 
-        auto QueueSend(std::vector<std::byte>&& data) -> Result;
+        auto QueueSend(std::vector<std::byte>&& data, bool emergency = false) -> Result;
 
         auto DoRead() -> Result;
         auto OnRead(const ErrorCode& errorCode, std::size_t length) -> void;
@@ -84,6 +84,8 @@ namespace Flux
         auto RestartIdleTimer() -> void;
 
     private:
+        static constexpr std::size_t MaxEmergencySendBytes = 256;
+
         boost::asio::ip::tcp::socket _socket;
 
         static constexpr std::uint16_t BufferSize = 1024 * 8;
@@ -95,6 +97,8 @@ namespace Flux
         std::atomic<std::size_t> _maxSendQueue;
         std::deque<std::shared_ptr<std::vector<std::byte>>> _sendQueue;
         std::size_t _writeOffset = 0;
+        bool _closeAfterSend = false;
+        bool _emergencySendUsed = false;
 
         std::function<void(const std::shared_ptr<Connection>&)> _onClose;
 

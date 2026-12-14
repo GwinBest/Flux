@@ -24,6 +24,7 @@ namespace Flux
 
         [[nodiscard]] auto Path() const -> std::string_view;
         [[nodiscard]] auto Method() const -> HttpMethod;
+        [[nodiscard]] auto MethodString() const -> std::string_view;
         [[nodiscard]] auto Version() const -> std::uint32_t;
         [[nodiscard]] auto KeepAlive() const -> bool;
         [[nodiscard]] auto Body() const -> std::string_view;

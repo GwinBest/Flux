@@ -336,8 +336,13 @@ namespace Flux::Test
     {
         HttpResponse response;
         response.Body(std::string("content"));
+        ASSERT_EQ(response.ContentLength(), 7U);
+
         response.ClearBody();
+
         EXPECT_EQ(response.Body(), "");
+        EXPECT_TRUE(response.HasContentLength());
+        EXPECT_EQ(response.ContentLength(), 0U);
     }
 
     // === Set() ===
@@ -585,6 +590,55 @@ namespace Flux::Test
         HttpResponse response;
         response.ContentLength(std::numeric_limits<std::uint64_t>::max());
         EXPECT_EQ(response.ContentLength(), std::numeric_limits<std::uint64_t>::max());
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForNonNumericValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "invalid");
+        EXPECT_EQ(response.ContentLength(), 0U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForEmptyValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "");
+        EXPECT_EQ(response.ContentLength(), 0U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthParsesWhitespaceTrimmedValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, " 123");
+        EXPECT_EQ(response.ContentLength(), 123U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForPlusPrefixedValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "+123");
+        EXPECT_EQ(response.ContentLength(), 0U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForTrailingCharacters)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "123abc");
+        EXPECT_EQ(response.ContentLength(), 0U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForNegativeValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "-1");
+        EXPECT_EQ(response.ContentLength(), 0U);
+    }
+
+    TEST(HttpResponseTest, ContentLengthReturnsZeroForOverflowingValue)
+    {
+        HttpResponse response;
+        response.Set(HttpField::ContentLength, "18446744073709551616");
+        EXPECT_EQ(response.ContentLength(), 0U);
     }
 
     TEST(HttpResponseTest, HasContentLengthReturnsTrueWhenSet)

@@ -7,6 +7,7 @@
 #include <span>
 #include <system_error>
 
+#include "Networking/SendQueueLimit.hpp"
 #include "Utils/Async.hpp"
 #include "Utils/Log.hpp"
 
@@ -92,7 +93,7 @@ namespace Flux
         , _protocol(std::move(protocol))
     {}
 
-    auto Connection::QueueSend(std::vector<std::byte>&& data) -> Result
+    auto Connection::QueueSend(std::vector<std::byte>&& data, const bool emergency) -> Result
     {
         if (_status == Status::Closed)
             return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
@@ -103,20 +104,25 @@ namespace Flux
         if (data.empty())
             return {};
 
-        if (const auto maxSendQueue = GetMaxSendQueue();
-            _pendingSendBytes + data.size() > maxSendQueue)
+        if (emergency)
         {
-            ErrorLog("Send queue limit exceeded: {} bytes, limit: {}",
-                     _pendingSendBytes + data.size(),
+            if (_emergencySendUsed || data.size() > MaxEmergencySendBytes)
+                return std::unexpected(MakeErrorCode(Error::SendQueueFull));
+        }
+        else if (const auto maxSendQueue = GetMaxSendQueue();
+                 Detail::WouldExceedSendQueueLimit(_pendingSendBytes, data.size(), maxSendQueue))
+        {
+            ErrorLog("Send queue limit exceeded: pending: {} bytes, incoming: {} bytes, limit: {}",
+                     _pendingSendBytes,
+                     data.size(),
                      maxSendQueue);
-
             return std::unexpected(MakeErrorCode(Error::SendQueueFull));
-
-            // TODO: return http 503
         }
 
         _sendQueue.emplace_front(std::make_shared<std::vector<std::byte>>(std::move(data)));
         _pendingSendBytes += _sendQueue.front()->size();
+        if (emergency)
+            _emergencySendUsed = true;
 
         if (_sendQueue.size() == 1)
         {
@@ -147,13 +153,17 @@ namespace Flux
 
         if (_protocol)
         {
-            _protocol->SetSendCallback(
-                [self = weak_from_this()](std::vector<std::byte>&& data) -> Result {
-                    const auto locked = self.lock();
-                    if (!locked)
-                        return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
-                    return locked->QueueSend(std::move(data));
-                });
+            _protocol->SetSendCallback([self = weak_from_this()](std::vector<std::byte>&& data,
+                                                                 const bool emergency) -> Result {
+                const auto locked = self.lock();
+                if (!locked)
+                    return std::unexpected(MakeErrorCode(Error::ConnectionClosed));
+                return locked->QueueSend(std::move(data), emergency);
+            });
+            _protocol->SetCloseAfterSendCallback([self = weak_from_this()] -> void {
+                if (const auto locked = self.lock())
+                    locked->_closeAfterSend = true;
+            });
         }
 
         _status = Status::Started;
@@ -179,6 +189,9 @@ namespace Flux
         if (_status == Status::Closed)
             return {};
 
+        ErrorCode remoteEndpointError;
+        const auto remoteEndpoint = _socket.remote_endpoint(remoteEndpointError);
+
         ErrorCode error;
         error = _socket.close(error);
 
@@ -197,6 +210,18 @@ namespace Flux
         {
             ErrorLog("Failed to close connection: {}", error.message());
             return std::unexpected(error);
+        }
+
+        if (remoteEndpointError)
+        {
+            InfoLog("Connection closed; remote endpoint unavailable: {}",
+                    remoteEndpointError.message());
+        }
+        else
+        {
+            InfoLog("Connection closed: remote={}:{}",
+                    remoteEndpoint.address().to_string(),
+                    remoteEndpoint.port());
         }
 
         return {};
@@ -221,42 +246,57 @@ namespace Flux
         if (_status != Status::Started)
             return;
 
-        if (errorCode)
+        try
         {
-            WarnLog("Connection async read failed: {}", errorCode.message());
-            CloseAfterFailure("async read failure");
-            return;
+            if (errorCode)
+            {
+                WarnLog("Connection async read failed: {}", errorCode.message());
+                CloseAfterFailure("async read failure");
+                return;
+            }
+
+            if (!ProcessRead(length))
+                return;
+
+            if (_closeAfterSend)
+                return;
+
+            RestartIdleTimer();
+
+            if (const auto result = DoRead(); !result)
+            {
+                ErrorLog("Failed to restart connection read: {}", result.error().message());
+                CloseAfterFailure("read restart failure");
+            }
         }
-
-        if (!ProcessRead(length))
-            return;
-
-        RestartIdleTimer();
-
-        if (const auto result = DoRead(); !result)
+        catch (...)
         {
-            ErrorLog("Failed to restart connection read: {}", result.error().message());
-            CloseAfterFailure("read restart failure");
+            if (const auto result = Close(); !result)
+            {
+                ErrorLog("Error during close: {}", result.error().message());
+            }
         }
     }
 
     auto Connection::ProcessRead(const std::size_t length) -> bool
     {
         const auto limit = GetMaxRequestSize();
+        if (_protocol)
+            _protocol->SetMaxRequestSize(limit);
+
         if (length > limit)
         {
             ErrorLog("Max request size exceeded! Current: {}, Limit: {}", length, limit);
+            if (_protocol && _protocol->OnRequestSizeLimitExceeded())
+                return true;
+
             CloseAfterFailure("request size limit exceeded");
-
-            // TODO: return http 413
-
             return false;
         }
 
         if (!_protocol)
             return true;
 
-        _protocol->SetMaxRequestSize(limit);
         const auto received = std::span(_readBuffer).first(length);
         if (_protocol->OnBytes(received))
             return true;
@@ -318,6 +358,14 @@ namespace Flux
             _pendingSendBytes -= data->size();
             _sendQueue.pop_back();
             _writeOffset = 0;
+        }
+
+        if (_sendQueue.empty() && _closeAfterSend)
+        {
+            if (const auto result = Close(); !result)
+                ErrorLog("Failed to close connection after sending response: {}",
+                         result.error().message());
+            return;
         }
 
         if (const auto result = DoWrite(); !result)

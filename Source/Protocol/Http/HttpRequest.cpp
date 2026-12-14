@@ -21,7 +21,13 @@ namespace Flux
 
     auto HttpRequest::Method() const -> HttpMethod
     {
-        return FromString(boost::beast::http::to_string(method()));
+        return FromString(MethodString());
+    }
+
+    auto HttpRequest::MethodString() const -> std::string_view
+    {
+        const auto methodString = Detail::HttpRequest::method_string();
+        return {methodString.data(), methodString.size()};
     }
 
     auto HttpRequest::Version() const -> std::uint32_t

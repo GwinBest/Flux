@@ -2,7 +2,9 @@
 
 #include <boost/asio/dispatch.hpp>
 #include <boost/asio/error.hpp>
+#include <exception>
 
+#include "Networking/AcceptorRetryPolicy.hpp"
 #include "Networking/KeepAlive.hpp"
 #include "Utils/Async.hpp"
 #include "Utils/Log.hpp"
@@ -61,7 +63,8 @@ namespace Flux
 
     auto Acceptor::StopAccepting() -> Result
     {
-        if (_status != Status::Initialized && _status != Status::Started)
+        if (_status != Status::Initialized && _status != Status::Started
+            && _status != Status::Failed)
         {
             WarnLog("Stop rejected: acceptor is not started");
             return std::unexpected(MakeErrorCode(Error::AcceptorNotStarted));
@@ -209,31 +212,44 @@ namespace Flux
         if (_status != Status::Started)
             return;
 
-        if (!errorCode)
+        if (errorCode)
         {
-            if (const auto keepAliveError = ConfigureKeepAlive(acceptedSocket))
-            {
-                ErrorLog("Failed to enable TCP keepalive for accepted client connection: {}",
-                         keepAliveError.message());
-                DoAccept();
-                return;
-            }
+            HandleAcceptError(errorCode);
+            return;
+        }
 
-            boost::system::error_code remoteEndpointError;
-            const auto remoteEndpoint = acceptedSocket.remote_endpoint(remoteEndpointError);
+        HandleAcceptedSocket(std::move(acceptedSocket));
+        DoAccept();   // Accept next client
+    }
 
-            if (remoteEndpointError)
-            {
-                InfoLog("Accepted client connection; remote endpoint unavailable: {}",
-                        remoteEndpointError.message());
-            }
-            else
-            {
-                InfoLog("Accepted client connection: remote={}:{}",
-                        remoteEndpoint.address().to_string(),
-                        remoteEndpoint.port());
-            }
+    auto Acceptor::HandleAcceptedSocket(boost::asio::ip::tcp::socket&& acceptedSocket) -> void
+    {
+        _consecutiveAcceptFailures = 0;
 
+        if (const auto keepAliveError = ConfigureKeepAlive(acceptedSocket))
+        {
+            ErrorLog("Failed to enable TCP keepalive for accepted client connection: {}",
+                     keepAliveError.message());
+            return;
+        }
+
+        boost::system::error_code remoteEndpointError;
+        const auto remoteEndpoint = acceptedSocket.remote_endpoint(remoteEndpointError);
+
+        if (remoteEndpointError)
+        {
+            InfoLog("Accepted client connection; remote endpoint unavailable: {}",
+                    remoteEndpointError.message());
+        }
+        else
+        {
+            InfoLog("Accepted client connection: remote={}:{}",
+                    remoteEndpoint.address().to_string(),
+                    remoteEndpoint.port());
+        }
+
+        try
+        {
             if (const auto connectionResult = _connectionManager.CreateAndStartConnection(
                     std::move(acceptedSocket));
                 !connectionResult)
@@ -242,38 +258,66 @@ namespace Flux
                          connectionResult.error().message());
             }
         }
-        else if (errorCode == boost::asio::error::operation_aborted)
+        catch (const std::exception& exception)
+        {
+            ErrorLog("Failed to process accepted client connection: {}", exception.what());
+        }
+        catch (...)
+        {
+            ErrorLog("Failed to process accepted client connection: unknown exception");
+        }
+    }
+
+    auto Acceptor::HandleAcceptError(const ErrorCode& errorCode) -> void
+    {
+        const auto policy = Detail::ClassifyAcceptError(errorCode);
+        if (policy == Detail::AcceptErrorPolicy::Cancelled)
         {
             DebugLog("Acceptor async accept canceled");
             return;
         }
-        else
+
+        if (policy == Detail::AcceptErrorPolicy::RetryImmediately)
         {
-            WarnLog("Acceptor async accept failed: {}", errorCode.message());
-
-            _retryTimer.expires_after(RetryInterval);
-
-            _retryTimer.async_wait(
-                [weakSelf = weak_from_this()](const ErrorCode& timerError) -> void {
-                    const auto retrySelf = weakSelf.lock();
-                    if (!retrySelf || retrySelf->_status != Status::Started)
-                        return;
-
-                    if (timerError == boost::asio::error::operation_aborted)
-                        return;
-
-                    if (timerError)
-                    {
-                        WarnLog("Acceptor retry timer failed: {}", timerError.message());
-                        return;
-                    }
-
-                    retrySelf->DoAccept();
-                });
-
+            DoAccept();
             return;
         }
 
-        DoAccept();   // Accept next client
+        if (policy == Detail::AcceptErrorPolicy::StopRetrying)
+        {
+            _status = Status::Failed;
+            ErrorLog("Acceptor async accept failed with non-retryable error: {}",
+                     errorCode.message());
+            return;
+        }
+
+        ++_consecutiveAcceptFailures;
+        const auto retryInterval = Detail::GetAcceptRetryDelay(_consecutiveAcceptFailures);
+        if (Detail::ShouldLogAcceptFailure(_consecutiveAcceptFailures))
+        {
+            WarnLog("Acceptor async accept failed; retrying in {}ms (consecutive failures={}): {}",
+                    retryInterval.count(),
+                    _consecutiveAcceptFailures,
+                    errorCode.message());
+        }
+
+        _retryTimer.expires_after(retryInterval);
+
+        _retryTimer.async_wait([weakSelf = weak_from_this()](const ErrorCode& timerError) -> void {
+            const auto retrySelf = weakSelf.lock();
+            if (!retrySelf || retrySelf->_status != Status::Started)
+                return;
+
+            if (timerError == boost::asio::error::operation_aborted)
+                return;
+
+            if (timerError)
+            {
+                WarnLog("Acceptor retry timer failed: {}", timerError.message());
+                return;
+            }
+
+            retrySelf->DoAccept();
+        });
     }
 }   // namespace Flux
