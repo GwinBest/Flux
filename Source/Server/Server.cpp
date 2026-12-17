@@ -121,8 +121,8 @@ namespace Flux
 
         _stoppedCondition.wait(lock, [this] -> bool {
             return _status == Status::StopRequested
-                || (_status == Status::Stopping && _shutdownReady)
-                || _status == Status::Stopped || _status == Status::NotInitialized;
+                || (_status == Status::Stopping && _shutdownReady) || _status == Status::Stopped
+                || _status == Status::NotInitialized;
         });
         return {};
     }
