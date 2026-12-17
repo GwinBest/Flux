@@ -39,7 +39,7 @@ namespace Flux
         auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) -> void;
 
         auto SetIsDraining(const bool isDraining) noexcept -> void;
-        auto IsDraining() const noexcept -> bool;
+        [[nodiscard]] auto IsDraining() const noexcept -> bool;
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
