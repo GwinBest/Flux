@@ -2,6 +2,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -34,6 +35,9 @@ namespace Flux
 
         auto AsyncStartAccepting() -> std::future<Result>;
         auto AsyncStopAccepting() -> std::future<Result>;
+        auto StartDraining() const -> void;
+        [[nodiscard]] auto WaitForConnections(std::chrono::milliseconds timeout) const -> bool;
+        [[nodiscard]] auto CloseAllConnections() const -> Result;
 
         [[nodiscard]] auto GetMaxConnections() const noexcept -> std::size_t
         {

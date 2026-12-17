@@ -1307,4 +1307,61 @@ namespace Flux::Test
         EXPECT_TRUE(responseStr.contains("custom-value"));
     }
 
+    TEST(HttpSessionTest, DrainCompletesOnlyStartedRequestAndClosesAfterSend)
+    {
+        const auto router = std::make_shared<HttpRouter>();
+        std::string receivedBody;
+        std::size_t nextRouteCalls = 0;
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Post, .Path = "/upload"},
+            [&receivedBody](const HttpRequest& request, HttpResponse& response) -> void {
+                receivedBody = request.Body();
+                response.Ok().Body("uploaded");
+            }));
+        ASSERT_TRUE(
+            router->AddRoute({.Method = HttpMethod::Get, .Path = "/next"},
+                             [&nextRouteCalls](const HttpRequest&, HttpResponse& response) -> void {
+                                 ++nextRouteCalls;
+                                 response.Ok();
+                             }));
+
+        HttpProtocolSession session(router);
+        std::string responseData;
+        bool closeAfterSendRequested = false;
+        session.SetSendCallback([&responseData](std::vector<std::byte>&& data, bool) -> Result {
+            responseData.append(reinterpret_cast<const char*>(data.data()), data.size());
+            return {};
+        });
+        session.SetCloseAfterSendCallback(
+            [&closeAfterSendRequested] -> void { closeAfterSendRequested = true; });
+
+        constexpr std::string_view partialRequest = "POST /upload HTTP/1.1\r\nHost: "
+                                                    "example.com\r\nContent-Length: 4\r\n\r\nab";
+        ASSERT_TRUE(session.OnBytes(
+            std::as_bytes(std::span(partialRequest.data(), partialRequest.size()))));
+
+        EXPECT_TRUE(session.BeginDrain());
+
+        constexpr std::string_view
+            remainingRequest = "cdGET /next HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        EXPECT_TRUE(session.OnBytes(
+            std::as_bytes(std::span(remainingRequest.data(), remainingRequest.size()))));
+
+        EXPECT_EQ(receivedBody, "abcd");
+        EXPECT_EQ(nextRouteCalls, 0U);
+        EXPECT_TRUE(closeAfterSendRequested);
+        EXPECT_NE(responseData.find("Connection: close"), std::string::npos);
+        const auto firstResponse = responseData.find("HTTP/1.1");
+        ASSERT_NE(firstResponse, std::string::npos);
+        EXPECT_EQ(responseData.find("HTTP/1.1", firstResponse + 1), std::string::npos);
+    }
+
+    TEST(HttpSessionTest, DrainWithoutIncompleteRequestReportsNoActiveRequest)
+    {
+        HttpProtocolSession session(MakeDefaultRouter());
+
+        EXPECT_FALSE(session.BeginDrain());
+        EXPECT_TRUE(session.IsDraining());
+    }
+
 }   // namespace Flux::Test

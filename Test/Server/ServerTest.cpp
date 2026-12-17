@@ -3,10 +3,14 @@
 #include "gtest/gtest.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <barrier>
 #include <boost/asio/error.hpp>
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read_until.hpp>
+#include <boost/asio/streambuf.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/system/error_code.hpp>
@@ -18,6 +22,7 @@
 #include <exception>
 #include <expected>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -27,6 +32,9 @@
 #include <vector>
 
 #include "Protocol/Http/HttpProtocolSession.hpp"
+#include "Protocol/Http/HttpRequest.hpp"
+#include "Protocol/Http/HttpResponse.hpp"
+#include "Protocol/Http/HttpRouter.hpp"
 #include "Support/Async.hpp"
 #include "Support/Socket.hpp"
 
@@ -41,6 +49,36 @@ namespace Flux::Test
             {
                 return true;
             }
+        };
+
+        struct DrainTimeoutState final
+        {
+            std::promise<void> BytesReceived;
+            std::promise<void> DrainStarted;
+        };
+
+        class DrainTimeoutProtocolSession final : public IProtocolSession
+        {
+        public:
+            explicit DrainTimeoutProtocolSession(std::shared_ptr<DrainTimeoutState> state)
+                : _state(std::move(state))
+            {}
+
+            auto OnBytes(const std::span<const std::byte> /*bytes*/) -> bool override
+            {
+                _state->BytesReceived.set_value();
+                return true;
+            }
+
+            auto BeginDrain() -> bool override
+            {
+                SetIsDraining(true);
+                _state->DrainStarted.set_value();
+                return true;
+            }
+
+        private:
+            std::shared_ptr<DrainTimeoutState> _state;
         };
 
         auto LoopbackEndpoint() -> Endpoint
@@ -352,6 +390,34 @@ namespace Flux::Test
         }
     }
 
+    TEST(ServerConstructorTest, RejectsNegativeGracefulShutdownTimeout)
+    {
+        for (const auto timeout :
+             {std::chrono::milliseconds::min(), std::chrono::milliseconds {-1}})
+        {
+            SCOPED_TRACE(timeout.count());
+            auto options = MakeServerOptions(1, LoopbackEndpoint());
+            options.GracefulShutdownTimeout = timeout;
+
+            EXPECT_THROW(Server {options}, std::invalid_argument);
+        }
+    }
+
+    TEST(ServerConstructorTest, AcceptsZeroAndPositiveGracefulShutdownTimeout)
+    {
+        constexpr auto maximum = std::chrono::milliseconds::max();
+        for (const auto timeout :
+             {std::chrono::milliseconds::zero(), std::chrono::milliseconds {1}, maximum})
+        {
+            SCOPED_TRACE(timeout.count());
+            auto options = MakeServerOptions(1, LoopbackEndpoint());
+            options.GracefulShutdownTimeout = timeout;
+
+            const Server server(options);
+            EXPECT_EQ(server.GetOptions().GracefulShutdownTimeout, timeout);
+        }
+    }
+
     TEST(ServerConstructorTest, ExposesOptionsUsedToConfigureServer)
     {
         constexpr std::size_t threadCount = 3;
@@ -522,6 +588,157 @@ namespace Flux::Test
         ASSERT_EXIT(RunChildWithDeadline([] -> void { RunningServerLifecycle(true, false); }),
                     testing::ExitedWithCode(0),
                     "");
+    }
+
+    TEST(ServerGracefulShutdownTest, ClosesIdleHttpKeepAliveConnection)
+    {
+        using Tcp = boost::asio::ip::tcp;
+        using namespace std::chrono_literals;
+
+        boost::asio::io_context clientContext;
+        Tcp::acceptor reservation(clientContext, LoopbackEndpoint());
+        const auto endpoint = reservation.local_endpoint();
+        reservation.close();
+
+        auto router = std::make_shared<HttpRouter>();
+        std::atomic<std::size_t> handlerCalls = 0;
+        ASSERT_TRUE(
+            router->AddRoute({.Method = HttpMethod::Get, .Path = "/health"},
+                             [&handlerCalls](const HttpRequest&, HttpResponse& response) -> void {
+                                 ++handlerCalls;
+                                 response.NoContent();
+                             }));
+
+        auto options = MakeServerOptions(2, endpoint);
+        options.GracefulShutdownTimeout = 2s;
+        options.SetProtocol<HttpProtocolSession>(router);
+        Server server(options);
+        auto run = std::async(std::launch::async, [&server] -> Result { return server.Run(); });
+
+        Tcp::socket client(clientContext);
+        client.connect(endpoint);
+        constexpr std::string_view request = "GET /health HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        ASSERT_EQ(boost::asio::write(client, boost::asio::buffer(request)), request.size());
+
+        boost::asio::streambuf responseBuffer;
+        ASSERT_NO_THROW(boost::asio::read_until(client, responseBuffer, "\r\n\r\n"));
+        const std::string response(std::istreambuf_iterator<char>(&responseBuffer), {});
+        EXPECT_NE(response.find("204"), std::string::npos);
+        ASSERT_EQ(handlerCalls.load(), 1U);
+
+        const auto stopResult = StopAfterStartup(server, false);
+        ASSERT_TRUE(stopResult);
+        ASSERT_EQ(run.wait_for(3s), std::future_status::ready);
+        EXPECT_TRUE(run.get());
+
+        std::array<char, 1> extraByte {};
+        ErrorCode readError;
+        EXPECT_EQ(client.read_some(boost::asio::buffer(extraByte), readError), 0U);
+        EXPECT_TRUE(readError == boost::asio::error::eof
+                    || readError == boost::asio::error::connection_reset);
+        EXPECT_EQ(handlerCalls.load(), 1U);
+    }
+
+    TEST(ServerGracefulShutdownTest, CompletesStartedHttpRequestBeforeClosing)
+    {
+        using Tcp = boost::asio::ip::tcp;
+        using namespace std::chrono_literals;
+
+        boost::asio::io_context clientContext;
+        Tcp::acceptor reservation(clientContext, LoopbackEndpoint());
+        const auto endpoint = reservation.local_endpoint();
+        reservation.close();
+
+        auto router = std::make_shared<HttpRouter>();
+        std::string receivedBody;
+        ASSERT_TRUE(router->AddRoute(
+            {.Method = HttpMethod::Post, .Path = "/upload"},
+            [&receivedBody](const HttpRequest& request, HttpResponse& response) -> void {
+                receivedBody = request.Body();
+                response.NoContent();
+            }));
+
+        auto options = MakeServerOptions(2, endpoint);
+        options.GracefulShutdownTimeout = 2s;
+        options.SetProtocol<HttpProtocolSession>(router);
+        Server server(options);
+        auto run = std::async(std::launch::async, [&server] -> Result { return server.Run(); });
+
+        Tcp::socket client(clientContext);
+        client.connect(endpoint);
+        constexpr std::string_view partialRequest = "POST /upload HTTP/1.1\r\nHost: "
+                                                    "example.com\r\nContent-Length: 4\r\n\r\nab";
+        ASSERT_EQ(boost::asio::write(client, boost::asio::buffer(partialRequest)),
+                  partialRequest.size());
+        std::this_thread::sleep_for(50ms);
+
+        auto stop = std::async(std::launch::async,
+                               [&server] -> Result { return StopAfterStartup(server, false); });
+        ASSERT_EQ(run.wait_for(3s), std::future_status::ready);
+        ASSERT_TRUE(run.get());
+
+        constexpr std::string_view remainingBody = "cd";
+        ASSERT_EQ(boost::asio::write(client, boost::asio::buffer(remainingBody)),
+                  remainingBody.size());
+
+        boost::asio::streambuf responseBuffer;
+        ASSERT_NO_THROW(boost::asio::read_until(client, responseBuffer, "\r\n\r\n"));
+        const std::string response(std::istreambuf_iterator<char>(&responseBuffer), {});
+        EXPECT_NE(response.find("204"), std::string::npos);
+        EXPECT_NE(response.find("Connection: close"), std::string::npos);
+
+        ASSERT_EQ(stop.wait_for(3s), std::future_status::ready);
+        EXPECT_TRUE(stop.get());
+        EXPECT_EQ(receivedBody, "abcd");
+
+        std::array<char, 1> extraByte {};
+        ErrorCode readError;
+        EXPECT_EQ(client.read_some(boost::asio::buffer(extraByte), readError), 0U);
+        EXPECT_TRUE(readError == boost::asio::error::eof
+                    || readError == boost::asio::error::connection_reset);
+    }
+
+    TEST(ServerGracefulShutdownTest, ForceClosesConnectionAfterGracePeriod)
+    {
+        using Tcp = boost::asio::ip::tcp;
+        using namespace std::chrono_literals;
+        constexpr auto gracePeriod = 150ms;
+
+        boost::asio::io_context clientContext;
+        Tcp::acceptor reservation(clientContext, LoopbackEndpoint());
+        const auto endpoint = reservation.local_endpoint();
+        reservation.close();
+
+        auto state = std::make_shared<DrainTimeoutState>();
+        auto bytesReceived = state->BytesReceived.get_future();
+        auto drainStarted = state->DrainStarted.get_future();
+        auto options = MakeServerOptions(2, endpoint);
+        options.GracefulShutdownTimeout = gracePeriod;
+        options.SetProtocol<DrainTimeoutProtocolSession>(state);
+        Server server(options);
+        auto run = std::async(std::launch::async, [&server] -> Result { return server.Run(); });
+
+        Tcp::socket client(clientContext);
+        client.connect(endpoint);
+        constexpr std::string_view payload = "x";
+        ASSERT_EQ(boost::asio::write(client, boost::asio::buffer(payload)), payload.size());
+        ASSERT_EQ(bytesReceived.wait_for(3s), std::future_status::ready);
+
+        const auto shutdownStarted = std::chrono::steady_clock::now();
+        auto stop = std::async(std::launch::async,
+                               [&server] -> Result { return StopAfterStartup(server, false); });
+        ASSERT_EQ(drainStarted.wait_for(3s), std::future_status::ready);
+        ASSERT_EQ(stop.wait_for(3s), std::future_status::ready);
+        EXPECT_TRUE(stop.get());
+        ASSERT_EQ(run.wait_for(3s), std::future_status::ready);
+        EXPECT_TRUE(run.get());
+        EXPECT_GE(std::chrono::steady_clock::now() - shutdownStarted, gracePeriod);
+
+        std::array<char, 1> extraByte {};
+        ErrorCode readError;
+        EXPECT_EQ(client.read_some(boost::asio::buffer(extraByte), readError), 0U);
+        EXPECT_TRUE(readError == boost::asio::error::eof
+                    || readError == boost::asio::error::connection_reset);
     }
 
     TEST(ServerSignalDeathTest, ConcurrentRunHasExactlyOneWinner)

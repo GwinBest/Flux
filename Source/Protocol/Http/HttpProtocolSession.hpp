@@ -21,6 +21,7 @@ namespace Flux
 
         auto OnBytes(const std::span<const std::byte> bytes) -> bool override;
         auto OnRequestSizeLimitExceeded() -> bool override;
+        auto BeginDrain() -> bool override;
 
     private:
         using RequestParser = boost::beast::http::request_parser<boost::beast::http::string_body>;
