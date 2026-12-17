@@ -6,6 +6,7 @@
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_future.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/system/error_code.hpp>
@@ -416,7 +417,7 @@ namespace Flux::Test
         EXPECT_TRUE(context.stopped());
     }
 
-    TEST(AcceptorAsyncTest, StopClosesActiveManagedConnections)
+    TEST(AcceptorAsyncTest, StopAcceptingPreservesConnectionsUntilExplicitClose)
     {
         boost::asio::io_context context;
         const auto endpoint = ReserveLoopbackEndpoint();
@@ -432,22 +433,46 @@ namespace Flux::Test
             context.poll();
         }
         ASSERT_TRUE(AwaitFuture(context, Stop(*result)).has_value());
-        for (auto& client : clients)
+
+        std::size_t completedReads = 0;
+        std::vector<ErrorCode> readErrors(clients.size());
+        std::vector<char> bytes(clients.size());
+        for (std::size_t index = 0; index < clients.size(); ++index)
         {
-            bool completed = false;
-            ErrorCode readError;
-            char byte = 0;
-            client.async_read_some(boost::asio::buffer(&byte, 1),
-                                   [&](const ErrorCode& error, std::size_t size) -> void {
-                                       readError = error;
-                                       EXPECT_EQ(size, 0U);
-                                       completed = true;
-                                   });
-            ASSERT_TRUE(PumpUntil(context, [&] -> bool { return completed; }));
+            clients[index].async_read_some(
+                boost::asio::buffer(&bytes[index], 1),
+                [&completedReads, &readErrors, index](const ErrorCode& error,
+                                                      std::size_t size) -> void {
+                    readErrors[index] = error;
+                    EXPECT_EQ(size, 0U);
+                    ++completedReads;
+                });
+        }
+
+        bool probeCompleted = false;
+        boost::asio::steady_timer probeTimer(context);
+        probeTimer.expires_after(50ms);
+        probeTimer.async_wait([&probeCompleted](const ErrorCode& error) -> void {
+            EXPECT_FALSE(error);
+            probeCompleted = true;
+        });
+        ASSERT_TRUE(
+            PumpUntil(context, [&] -> bool { return probeCompleted || completedReads > 0; }));
+        EXPECT_TRUE(probeCompleted);
+        EXPECT_EQ(completedReads, 0U);
+
+        auto closeAll = std::async(std::launch::async, [acceptor = *result] -> Result {
+            return acceptor->CloseAllConnections();
+        });
+        ASSERT_TRUE(AwaitFuture(context, std::move(closeAll)));
+        ASSERT_TRUE(PumpUntil(context, [&] -> bool { return completedReads == clients.size(); }));
+        for (const auto& readError : readErrors)
+        {
             EXPECT_TRUE(readError == boost::asio::error::eof
                         || readError == boost::asio::error::connection_reset)
                 << readError.message();
         }
+
         context.restart();
         context.poll();
         EXPECT_TRUE(context.stopped());

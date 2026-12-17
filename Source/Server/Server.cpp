@@ -14,6 +14,8 @@ namespace Flux
         {
             if (options.ConnectionConfig.IdleTimeout <= std::chrono::seconds::zero())
                 throw std::invalid_argument("IdleTimeout must be greater than zero");
+            if (options.GracefulShutdownTimeout < std::chrono::milliseconds::zero())
+                throw std::invalid_argument("GracefulShutdownTimeout must not be negative");
 
             return std::max<std::size_t>(1, options.ThreadCount);
         }
@@ -138,7 +140,6 @@ namespace Flux
         _stoppedCondition.notify_all();
 
         ErrorCode firstError;
-
         ErrorCode signalError;
         signalError = _signalSet.cancel(signalError);
         if (signalError)
@@ -156,6 +157,21 @@ namespace Flux
                 ErrorLog("Failed to stop acceptor");
                 if (!firstError)
                     firstError = stopResult.error();
+            }
+
+            _acceptor->StartDraining();
+
+            if (!_acceptor->WaitForConnections(_options.GracefulShutdownTimeout))
+            {
+                WarnLog("Graceful shutdown timed out after {}ms; closing remaining connections",
+                        _options.GracefulShutdownTimeout.count());
+                if (const auto closeResult = _acceptor->CloseAllConnections(); !closeResult)
+                {
+                    ErrorLog("Failed to force-close remaining connections: {}",
+                             closeResult.error().message());
+                    if (!firstError)
+                        firstError = closeResult.error();
+                }
             }
         }
 

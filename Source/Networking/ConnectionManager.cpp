@@ -155,8 +155,11 @@ namespace Flux
                     const ConnectionPtr& connectionToClose) -> void {
                     if (const auto state = weakState.lock())
                     {
-                        const std::scoped_lock closeLock(state->Mutex);
-                        state->Connections.erase(connectionToClose);
+                        {
+                            const std::scoped_lock closeLock(state->Mutex);
+                            state->Connections.erase(connectionToClose);
+                        }
+                        state->ConnectionsChanged.notify_all();
                     }
                 },
                 std::move(protocol),
@@ -171,13 +174,17 @@ namespace Flux
                 _state->Connections.insert(connection);
                 --_state->PendingConnections;
             }
+            _state->ConnectionsChanged.notify_all();
 
             return connection;
         }
         catch (...)
         {
-            const std::scoped_lock lock(_state->Mutex);
-            --_state->PendingConnections;
+            {
+                const std::scoped_lock lock(_state->Mutex);
+                --_state->PendingConnections;
+            }
+            _state->ConnectionsChanged.notify_all();
             throw;
         }
     }
@@ -207,16 +214,22 @@ namespace Flux
             {
                 ErrorLog("Failed to start managed connection: {}", startResult.error().message());
 
-                const std::scoped_lock lock(_state->Mutex);
-                _state->Connections.erase(connection);
+                {
+                    const std::scoped_lock lock(_state->Mutex);
+                    _state->Connections.erase(connection);
+                }
+                _state->ConnectionsChanged.notify_all();
 
                 return std::unexpected(startResult.error());
             }
         }
         catch (...)
         {
-            const std::scoped_lock lock(_state->Mutex);
-            _state->Connections.erase(connection);
+            {
+                const std::scoped_lock lock(_state->Mutex);
+                _state->Connections.erase(connection);
+            }
+            _state->ConnectionsChanged.notify_all();
             throw;
         }
 
@@ -251,7 +264,6 @@ namespace Flux
         }
 
         ErrorCode firstError;
-
         for (const auto& connection : connectionsToClose)
         {
             try
@@ -293,5 +305,28 @@ namespace Flux
             return std::unexpected(firstError);
 
         return {};
+    }
+
+    auto ConnectionManager::WaitForConnections(const std::chrono::milliseconds timeout) const
+        -> bool
+    {
+        std::unique_lock lock(_state->Mutex);
+        return _state->ConnectionsChanged.wait_for(lock, timeout, [state = _state] -> bool {
+            return state->Connections.empty() && state->PendingConnections == 0;
+        });
+    }
+
+    auto ConnectionManager::StartDraining() const -> void
+    {
+        std::vector<ConnectionPtr> connectionsToClose;
+        {
+            const std::scoped_lock lock(_state->Mutex);
+            connectionsToClose.assign(_state->Connections.begin(), _state->Connections.end());
+        }
+
+        for (const auto& connection : connectionsToClose)
+        {
+            connection->BeginDrainAsync();
+        }
     }
 }   // namespace Flux

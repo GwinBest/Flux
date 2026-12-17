@@ -79,6 +79,17 @@ namespace Flux
         return _idleTimeout.load();
     }
 
+    auto Connection::BeginDrainAsync() -> void
+    {
+        boost::asio::dispatch(_socket.get_executor(),
+                              [self = shared_from_this()] -> void { self->BeginDrain(); });
+    }
+
+    auto Connection::IsDraining() const -> bool
+    {
+        return _isDraining.load();
+    }
+
     Connection::Connection(boost::asio::ip::tcp::socket&& socket,
                            std::function<void(const std::shared_ptr<Connection>&)>&& onClose,
                            std::unique_ptr<IProtocolSession> protocol,
@@ -162,7 +173,7 @@ namespace Flux
             });
             _protocol->SetCloseAfterSendCallback([self = weak_from_this()] -> void {
                 if (const auto locked = self.lock())
-                    locked->_closeAfterSend = true;
+                    locked->RequestCloseAfterSend();
             });
         }
 
@@ -227,6 +238,30 @@ namespace Flux
         return {};
     }
 
+    auto Connection::BeginDrain() -> void
+    {
+        if (_status != Status::Started || _isDraining.exchange(true))
+            return;
+
+        _drainingRequestInProgress = _protocol && _protocol->BeginDrain();
+        if (!_drainingRequestInProgress)
+            RequestCloseAfterSend();
+    }
+
+    auto Connection::RequestCloseAfterSend() -> void
+    {
+        if (_status != Status::Started)
+            return;
+
+        _closeAfterSend = true;
+        if (_sendQueue.empty())
+        {
+            if (const auto result = Close(); !result)
+                ErrorLog("Failed to close connection after send queue drained: {}",
+                         result.error().message());
+        }
+    }
+
     auto Connection::DoRead() -> Result
     {
         if (_status != Status::Started)
@@ -280,6 +315,9 @@ namespace Flux
 
     auto Connection::ProcessRead(const std::size_t length) -> bool
     {
+        if (_isDraining && !_drainingRequestInProgress)
+            return true;
+
         const auto limit = GetMaxRequestSize();
         if (_protocol)
             _protocol->SetMaxRequestSize(limit);

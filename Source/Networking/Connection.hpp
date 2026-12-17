@@ -53,6 +53,9 @@ namespace Flux
         [[nodiscard]] auto SetIdleTimeout(const std::chrono::seconds idleTimeout) -> Result;
         [[nodiscard]] auto GetIdleTimeout() const -> std::chrono::seconds;
 
+        auto BeginDrainAsync() -> void;
+        [[nodiscard]] auto IsDraining() const -> bool;
+
     private:
         enum class Status : std::uint8_t
         {
@@ -69,6 +72,8 @@ namespace Flux
 
         auto Start() -> Result;
         auto Close() -> Result;
+        auto BeginDrain() -> void;
+        auto RequestCloseAfterSend() -> void;
 
         auto QueueSend(std::vector<std::byte>&& data, bool emergency = false) -> Result;
 
@@ -105,6 +110,9 @@ namespace Flux
         std::atomic<std::chrono::seconds> _idleTimeout;
         boost::asio::steady_timer _idleTimer;
         std::uint64_t _idleTimerGeneration = 0;
+
+        std::atomic<bool> _isDraining = false;
+        bool _drainingRequestInProgress = false;
 
         std::unique_ptr<IProtocolSession> _protocol;
 

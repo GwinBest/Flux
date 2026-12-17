@@ -2,6 +2,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/signal_set.hpp>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,7 @@ namespace Flux
         Endpoint BindEndpoint;
         std::optional<std::size_t> MaxConnections;
         ConnectionOptions ConnectionConfig = {};
+        std::chrono::milliseconds GracefulShutdownTimeout = std::chrono::seconds(30);
 
     private:
         SessionFactory _sessionFactory;
