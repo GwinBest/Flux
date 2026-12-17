@@ -113,6 +113,7 @@ namespace Flux
 
         Status _status = Status::NotInitialized;
         bool _shutdownRequested = false;
+        bool _shutdownReady = false;
     };
 
 }   // namespace Flux

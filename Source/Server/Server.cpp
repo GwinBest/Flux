@@ -120,7 +120,8 @@ namespace Flux
         _status = _shutdownRequested ? Status::StopRequested : Status::Running;
 
         _stoppedCondition.wait(lock, [this] -> bool {
-            return _status == Status::StopRequested || _status == Status::Stopping
+            return _status == Status::StopRequested
+                || (_status == Status::Stopping && _shutdownReady)
                 || _status == Status::Stopped || _status == Status::NotInitialized;
         });
         return {};
@@ -137,7 +138,6 @@ namespace Flux
             }
             _status = Status::Stopping;
         }
-        _stoppedCondition.notify_all();
 
         ErrorCode firstError;
         ErrorCode signalError;
@@ -160,18 +160,24 @@ namespace Flux
             }
 
             _acceptor->StartDraining();
+        }
 
-            if (!_acceptor->WaitForConnections(_options.GracefulShutdownTimeout))
+        {
+            const std::scoped_lock lock(_mutex);
+            _shutdownReady = true;
+        }
+        _stoppedCondition.notify_all();
+
+        if (_acceptor && !_acceptor->WaitForConnections(_options.GracefulShutdownTimeout))
+        {
+            WarnLog("Graceful shutdown timed out after {}ms; closing remaining connections",
+                    _options.GracefulShutdownTimeout.count());
+            if (const auto closeResult = _acceptor->CloseAllConnections(); !closeResult)
             {
-                WarnLog("Graceful shutdown timed out after {}ms; closing remaining connections",
-                        _options.GracefulShutdownTimeout.count());
-                if (const auto closeResult = _acceptor->CloseAllConnections(); !closeResult)
-                {
-                    ErrorLog("Failed to force-close remaining connections: {}",
-                             closeResult.error().message());
-                    if (!firstError)
-                        firstError = closeResult.error();
-                }
+                ErrorLog("Failed to force-close remaining connections: {}",
+                         closeResult.error().message());
+                if (!firstError)
+                    firstError = closeResult.error();
             }
         }
 
