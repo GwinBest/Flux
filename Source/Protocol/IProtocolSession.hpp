@@ -29,6 +29,7 @@ namespace Flux
 
         virtual auto OnBytes(const std::span<const std::byte> bytes) -> bool = 0;
         virtual auto OnRequestSizeLimitExceeded() -> bool;
+        virtual auto BeginDrain() -> bool;
 
         auto SetMaxRequestSize(const std::size_t maxRequestSize) noexcept -> void;
 
@@ -42,6 +43,9 @@ namespace Flux
         auto SetSendCallback(const std::function<Result(std::vector<std::byte>&&)>& sendCallback)
             -> void;
         auto SetCloseAfterSendCallback(const CloseAfterSendCallback& closeCallback) -> void;
+
+        auto SetIsDraining(const bool isDraining) noexcept -> void;
+        [[nodiscard]] auto IsDraining() const noexcept -> bool;
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
@@ -58,6 +62,8 @@ namespace Flux
         CloseAfterSendCallback _closeAfterSendCallback;
         std::string _clientKey;
         std::shared_ptr<TokenBucketLimiter> _rateLimiter;
+
+        bool _isDraining = false;
     };
 
     using SessionFactory = std::function<std::unique_ptr<IProtocolSession>()>;

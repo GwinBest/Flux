@@ -2,6 +2,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -80,12 +81,16 @@ namespace Flux
         [[nodiscard]] auto CloseConnection(const ConnectionPtr& connection) const -> Result;
         [[nodiscard]] auto CloseAllConnections() const -> Result;
 
+        [[nodiscard]] auto WaitForConnections(std::chrono::milliseconds timeout) const -> bool;
+        auto StartDraining() const -> void;
+
     private:
         struct State final
         {
             std::unordered_set<ConnectionPtr> Connections;
             std::size_t PendingConnections = 0;
             std::mutex Mutex;
+            std::condition_variable ConnectionsChanged;
         };
 
         std::shared_ptr<State> _state = std::make_shared<State>();

@@ -131,6 +131,12 @@ namespace Flux
         return SendErrorResponse(HttpStatus::PayloadTooLarge);
     }
 
+    auto HttpProtocolSession::BeginDrain() -> bool
+    {
+        SetIsDraining(true);
+        return _requestParser.has_value() && !_requestParser->is_done();
+    }
+
     auto HttpProtocolSession::OnBytes(const std::span<const std::byte> bytes) -> bool
     {
         if (!BufferIncomingBytes(bytes))
@@ -206,6 +212,9 @@ namespace Flux
             response.ClearBody().ContentLength(payloadSize);
         }
 
+        if (IsDraining())
+            response.KeepAlive(false);
+
         auto serializedData = SerializeResponse(response.Raw());
         if (const auto sendResult = SendToClient(std::move(serializedData)); !sendResult)
         {
@@ -218,6 +227,9 @@ namespace Flux
             }
             return RequestProcessingResult::Failed;
         }
+
+        if (IsDraining())
+            return RequestProcessingResult::Stop;
 
         if (!httpRequest.KeepAlive())
         {

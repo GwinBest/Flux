@@ -12,6 +12,12 @@ namespace Flux
         return false;
     }
 
+    auto IProtocolSession::BeginDrain() -> bool
+    {
+        SetIsDraining(true);
+        return false;
+    }
+
     auto IProtocolSession::SetMaxRequestSize(const std::size_t maxRequestSize) noexcept -> void
     {
         _leftoverBuffer.max_size(maxRequestSize);
@@ -66,6 +72,16 @@ namespace Flux
         -> void
     {
         _closeAfterSendCallback = closeCallback;
+    }
+
+    auto IProtocolSession::SetIsDraining(const bool isDraining) noexcept -> void
+    {
+        _isDraining = isDraining;
+    }
+
+    auto IProtocolSession::IsDraining() const noexcept -> bool
+    {
+        return _isDraining;
     }
 
     auto IProtocolSession::CloseAfterSend() const -> Result
@@ -123,6 +139,13 @@ namespace Flux
         try
         {
             result = _sendCallback(std::move(data), emergency);
+
+            if (IsDraining())
+            {
+                const auto closeResult = CloseAfterSend();
+                if (!closeResult && result)
+                    result = std::unexpected(closeResult.error());
+            }
         }
         catch (...)
         {

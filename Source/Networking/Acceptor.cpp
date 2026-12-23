@@ -28,6 +28,21 @@ namespace Flux
         });
     }
 
+    auto Acceptor::StartDraining() const -> void
+    {
+        _connectionManager.StartDraining();
+    }
+
+    auto Acceptor::WaitForConnections(const std::chrono::milliseconds timeout) const -> bool
+    {
+        return _connectionManager.WaitForConnections(timeout);
+    }
+
+    auto Acceptor::CloseAllConnections() const -> Result
+    {
+        return _connectionManager.CloseAllConnections();
+    }
+
     auto Acceptor::CreateAcceptor(const IoContextPool::Strand& strand,
                                   const boost::asio::ip::tcp::endpoint& endpoint,
                                   const std::optional<std::size_t> maxConnections,
@@ -105,11 +120,6 @@ namespace Flux
         else
         {
             DebugLog("Acceptor stop requested while socket is already closed");
-        }
-
-        if (const auto result = _connectionManager.CloseAllConnections(); !result && !firstError)
-        {
-            firstError = result.error();
         }
 
         if (firstError)

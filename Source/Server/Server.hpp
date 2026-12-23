@@ -2,6 +2,7 @@
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/signal_set.hpp>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,7 @@ namespace Flux
         std::optional<std::size_t> MaxConnections;
         ConnectionOptions ConnectionConfig = {};
         std::optional<TokenBucketOptions> RateLimit = TokenBucketOptions {};
+        std::chrono::milliseconds GracefulShutdownTimeout = std::chrono::seconds(30);
 
     private:
         SessionFactory _sessionFactory;
@@ -113,6 +115,7 @@ namespace Flux
 
         Status _status = Status::NotInitialized;
         bool _shutdownRequested = false;
+        bool _shutdownReady = false;
     };
 
 }   // namespace Flux
