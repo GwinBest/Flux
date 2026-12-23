@@ -1,6 +1,7 @@
 #include "IProtocolSession.hpp"
 
 #include <memory>
+#include <utility>
 
 #include "Utils/Log.hpp"
 
@@ -25,6 +26,27 @@ namespace Flux
     auto IProtocolSession::GetMaxRequestSize() const noexcept -> std::size_t
     {
         return _leftoverBuffer.max_size();
+    }
+
+    auto IProtocolSession::SetClientKey(std::string clientKey) -> void
+    {
+        _clientKey = std::move(clientKey);
+    }
+
+    auto IProtocolSession::GetClientKey() const noexcept -> const std::string&
+    {
+        return _clientKey;
+    }
+
+    auto IProtocolSession::SetRateLimiter(std::shared_ptr<TokenBucketLimiter> rateLimiter) -> void
+    {
+        _rateLimiter = std::move(rateLimiter);
+    }
+
+    auto IProtocolSession::GetRateLimiter() const noexcept
+        -> const std::shared_ptr<TokenBucketLimiter>&
+    {
+        return _rateLimiter;
     }
 
     auto IProtocolSession::SetSendCallback(const SendCallback& sendCallback) -> void

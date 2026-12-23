@@ -30,7 +30,7 @@ namespace Flux
         {
             Continue,
             Stop,
-            Failed
+            Failed,
         };
 
         [[nodiscard]] auto SendErrorResponse(HttpStatus status) const -> bool;

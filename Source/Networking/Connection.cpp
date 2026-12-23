@@ -102,7 +102,15 @@ namespace Flux
         , _idleTimeout(options.IdleTimeout)
         , _idleTimer(_socket.get_executor())
         , _protocol(std::move(protocol))
-    {}
+    {
+        if (_protocol)
+        {
+            boost::system::error_code remoteEndpointError;
+            const auto remoteEndpoint = _socket.remote_endpoint(remoteEndpointError);
+            if (!remoteEndpointError)
+                _protocol->SetClientKey(remoteEndpoint.address().to_string());
+        }
+    }
 
     auto Connection::QueueSend(std::vector<std::byte>&& data, const bool emergency) -> Result
     {

@@ -24,15 +24,30 @@ namespace Flux
     Server::Server(const ServerOptions& options)
         : _ioContextPool(GetValidatedThreadCount(options))
         , _options(options)
+        , _rateLimiter(_options.RateLimit
+                           ? std::make_shared<TokenBucketLimiter>(*_options.RateLimit)
+                           : nullptr)
         , _threadCount(GetValidatedThreadCount(options))
         , _signalSet(_ioContextPool.GetStrand(), SIGINT, SIGTERM)
         , _status(Status::Initialized)
     {
+        auto sessionFactory = options.GetProtocolFactory();
+        if (sessionFactory)
+        {
+            sessionFactory = [protocolFactory = std::move(sessionFactory),
+                              rateLimiter = _rateLimiter] -> std::unique_ptr<IProtocolSession> {
+                auto session = protocolFactory();
+                if (session)
+                    session->SetRateLimiter(rateLimiter);
+                return session;
+            };
+        }
+
         auto acceptorResult = Acceptor::CreateAcceptor(_ioContextPool.GetStrand(),
                                                        options.BindEndpoint,
                                                        options.MaxConnections,
                                                        options.ConnectionConfig,
-                                                       options.GetProtocolFactory());
+                                                       std::move(sessionFactory));
         if (!acceptorResult)
             throw boost::system::system_error(acceptorResult.error(),
                                               "Failed to create server acceptor");

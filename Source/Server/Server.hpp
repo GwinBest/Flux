@@ -18,6 +18,7 @@
 #include "Networking/IoContextPool.hpp"
 #include "Protocol/IProtocolSession.hpp"
 #include "Utils/Error.hpp"
+#include "Utils/TokenBucketLimiter.hpp"
 
 namespace Flux
 {
@@ -57,6 +58,7 @@ namespace Flux
         Endpoint BindEndpoint;
         std::optional<std::size_t> MaxConnections;
         ConnectionOptions ConnectionConfig = {};
+        std::optional<TokenBucketOptions> RateLimit = TokenBucketOptions {};
         std::chrono::milliseconds GracefulShutdownTimeout = std::chrono::seconds(30);
 
     private:
@@ -101,9 +103,9 @@ namespace Flux
 
     private:
         IoContextPool _ioContextPool;
-        std::shared_ptr<Acceptor> _acceptor;
-
         ServerOptions _options;
+        std::shared_ptr<TokenBucketLimiter> _rateLimiter;
+        std::shared_ptr<Acceptor> _acceptor;
         std::size_t _threadCount;
 
         boost::asio::signal_set _signalSet;
