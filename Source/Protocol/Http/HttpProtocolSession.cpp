@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Protocol/Http/HttpRequest.hpp"
@@ -187,6 +188,15 @@ namespace Flux
         _requestParser.reset();
         _currentRequestSize = 0;
         const HttpRequest httpRequest(rawRequest);
+
+        const auto& rateLimiter = GetRateLimiter();
+        if (rateLimiter && !rateLimiter->TryConsume(GetClientKey()))
+        {
+            if (!SendErrorResponse(HttpStatus::TooManyRequests))
+                return RequestProcessingResult::Failed;
+            return RequestProcessingResult::Stop;
+        }
+
         auto response = CreateResponse(_httpRouter, httpRequest);
 
         response.Version(httpRequest.Version()).KeepAlive(httpRequest.KeepAlive());

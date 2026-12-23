@@ -32,6 +32,7 @@ add_executable(${PROJECT_NAME}-Tests
         Networking/ConnectionTest.cpp
         Networking/ConnectionSendQueueTest.cpp
         Networking/ConnectionRequestSizeTest.cpp
+        Networking/ConnectionClientKeyTest.cpp
         Networking/ConnectionIdleTimeoutTest.cpp
         Networking/IoContextPoolTest.cpp
         Networking/KeepAliveTest.cpp
@@ -43,10 +44,12 @@ add_executable(${PROJECT_NAME}-Tests
         Protocol/Http/HttpStatusTest.cpp
         Protocol/Http/HttpRequestTest.cpp
         Protocol/Http/HttpResponseTest.cpp
+        Protocol/Http/HttpRateLimitTest.cpp
         Utils/AsyncTest.cpp
         Utils/ErrorTest.cpp
         Utils/LogTest.cpp
         Utils/SystemResourcesTest.cpp
+        Utils/TokenBucketLimiterTest.cpp
 )
 
 target_include_directories(${PROJECT_NAME}-Tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

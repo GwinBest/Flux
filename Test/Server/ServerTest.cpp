@@ -43,6 +43,18 @@ namespace Flux::Test
             }
         };
 
+        class RateLimitProbeSession final : public IProtocolSession
+        {
+        public:
+            auto OnBytes(const std::span<const std::byte> /*bytes*/) -> bool override
+            {
+                const auto allowed = GetRateLimiter()
+                                  && GetRateLimiter()->TryConsume(GetClientKey());
+                return static_cast<bool>(
+                    SendToClient(std::vector<std::byte> {allowed ? std::byte {1} : std::byte {0}}));
+            }
+        };
+
         auto LoopbackEndpoint() -> Endpoint
         {
             return {boost::asio::ip::address_v4::loopback(), 0};
@@ -324,6 +336,72 @@ namespace Flux::Test
         const auto session = options.GetProtocol();
         ASSERT_NE(session, nullptr);
         EXPECT_NE(dynamic_cast<HttpProtocolSession*>(session.get()), nullptr);
+    }
+
+    TEST(ServerTest, InjectsConfiguredRateLimiterIntoProtocolSessions)
+    {
+        using Tcp = boost::asio::ip::tcp;
+
+        boost::asio::io_context clientContext;
+        Tcp::acceptor reservation(clientContext, LoopbackEndpoint());
+        const auto endpoint = reservation.local_endpoint();
+        reservation.close();
+
+        auto options = MakeServerOptions(1, endpoint);
+        options.RateLimit = TokenBucketOptions {
+            .Capacity = 1,
+            .RefillTokens = 1,
+            .RefillPeriod = std::chrono::hours(1),
+        };
+        options.SetProtocol<RateLimitProbeSession>();
+
+        Server server(options);
+        auto run = std::async(std::launch::async, [&server] -> Result { return server.Run(); });
+        Tcp::socket client(clientContext);
+        ErrorCode connectError;
+        client.connect(endpoint, connectError);
+        if (connectError)
+            ADD_FAILURE() << "Failed to connect to test server: " << connectError.message();
+
+        const auto exchange = [&client, &clientContext] -> std::byte {
+            const std::byte request {};
+            ErrorCode writeError;
+            if (boost::asio::write(client,
+                                   boost::asio::buffer(&request, sizeof(request)),
+                                   writeError)
+                    != sizeof(request)
+                || writeError)
+            {
+                ADD_FAILURE() << "Failed to send probe request: " << writeError.message();
+                return {};
+            }
+
+            std::byte response {};
+            try
+            {
+                auto read = client.async_read_some(boost::asio::buffer(&response, sizeof(response)),
+                                                   boost::asio::use_future);
+                EXPECT_EQ(AwaitFuture(clientContext, std::move(read)), sizeof(response));
+            }
+            catch (const std::exception& exception)
+            {
+                ADD_FAILURE() << "Failed to receive probe response: " << exception.what();
+            }
+            return response;
+        };
+
+        if (!connectError)
+        {
+            EXPECT_EQ(exchange(), std::byte {1});
+            EXPECT_EQ(exchange(), std::byte {0});
+        }
+
+        ErrorCode closeError;
+        client.close(closeError);
+        const auto stopResult = StopAfterStartup(server, false);
+        EXPECT_TRUE(stopResult);
+        ASSERT_EQ(run.wait_for(std::chrono::seconds(3)), std::future_status::ready);
+        EXPECT_TRUE(run.get());
     }
 
     TEST(ServerConstructorTest, NormalizesZeroThreadCount)

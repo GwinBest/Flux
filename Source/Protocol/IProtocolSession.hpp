@@ -5,9 +5,11 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "Utils/Error.hpp"
+#include "Utils/TokenBucketLimiter.hpp"
 
 namespace Flux
 {
@@ -32,6 +34,10 @@ namespace Flux
 
         [[nodiscard]] auto GetMaxRequestSize() const noexcept -> std::size_t;
 
+        auto SetClientKey(std::string clientKey) -> void;
+        [[nodiscard]] auto GetClientKey() const noexcept -> const std::string&;
+        auto SetRateLimiter(std::shared_ptr<TokenBucketLimiter> rateLimiter) -> void;
+
         auto SetSendCallback(const SendCallback& sendCallback) -> void;
         auto SetSendCallback(const std::function<Result(std::vector<std::byte>&&)>& sendCallback)
             -> void;
@@ -39,6 +45,8 @@ namespace Flux
 
     protected:
         auto BufferIncomingBytes(const std::span<const std::byte> bytes) -> bool;
+        [[nodiscard]] auto GetRateLimiter() const noexcept
+            -> const std::shared_ptr<TokenBucketLimiter>&;
 
         auto SendToClient(std::vector<std::byte>&& data, bool emergency = false) const -> Result;
         [[nodiscard]] auto CloseAfterSend() const -> Result;
@@ -48,6 +56,8 @@ namespace Flux
 
         SendCallback _sendCallback;
         CloseAfterSendCallback _closeAfterSendCallback;
+        std::string _clientKey;
+        std::shared_ptr<TokenBucketLimiter> _rateLimiter;
     };
 
     using SessionFactory = std::function<std::unique_ptr<IProtocolSession>()>;
