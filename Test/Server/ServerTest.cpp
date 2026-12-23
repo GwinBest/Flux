@@ -61,6 +61,7 @@ namespace Flux::Test
                 return static_cast<bool>(
                     SendToClient(std::vector<std::byte> {allowed ? std::byte {1} : std::byte {0}}));
             }
+        };
 
             struct DrainTimeoutState final
             {
